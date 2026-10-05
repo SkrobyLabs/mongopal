@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 
 // =============================================================================
 // Type Definitions for Mocks
@@ -25,6 +25,12 @@ interface MockDatabase {
 interface MockCollection {
   name: string
   count: number
+}
+
+interface MockFolder {
+  id: string
+  name: string
+  parentId?: string
 }
 
 // =============================================================================
@@ -72,15 +78,18 @@ const mockIsConnecting = vi.fn().mockReturnValue(false)
 const mockOpenTab = vi.fn()
 const mockCloseAllTabs = vi.fn()
 let mockActiveConnections = ['conn1']
+const defaultMockConnections: MockConnection[] = [
+  { id: 'conn1', name: 'Production Server', uri: 'mongodb://localhost:27017' },
+  { id: 'conn2', name: 'Development Server', uri: 'mongodb://localhost:27018' },
+  { id: 'conn3', name: 'Test Environment', uri: 'mongodb://localhost:27019' },
+]
+let mockConnections: MockConnection[] = defaultMockConnections
+let mockFolders: MockFolder[] = []
 
 vi.mock('./contexts/ConnectionContext', () => ({
   useConnection: () => ({
-    connections: [
-      { id: 'conn1', name: 'Production Server', uri: 'mongodb://localhost:27017' },
-      { id: 'conn2', name: 'Development Server', uri: 'mongodb://localhost:27018' },
-      { id: 'conn3', name: 'Test Environment', uri: 'mongodb://localhost:27019' },
-    ] as MockConnection[],
-    folders: [],
+    connections: mockConnections,
+    folders: mockFolders,
     activeConnections: mockActiveConnections,
     isConnecting: mockIsConnecting,
     connect: mockConnect,
@@ -119,6 +128,8 @@ vi.mock('./contexts/TabContext', () => ({
 // Mock window.go
 beforeEach(() => {
   mockActiveConnections = ['conn1']
+  mockConnections = defaultMockConnections
+  mockFolders = []
   // Update the existing window.go from test setup
   if (window.go?.main?.App) {
     window.go.main.App.ListDatabases = vi.fn().mockResolvedValue([
@@ -162,6 +173,17 @@ const getTreeItemWithText = (container: HTMLElement, text: string): HTMLElement 
     throw new Error(`Could not find tree item containing "${text}"`)
   }
   return item as HTMLElement
+}
+
+const getVisibleNodeIds = (container: HTMLElement): string[] =>
+  Array.from(container.querySelectorAll<HTMLElement>('.tree-item'))
+    .map(item => item.dataset.nodeId)
+    .filter((id): id is string => Boolean(id))
+
+const getTreeToggle = (item: HTMLElement): HTMLButtonElement => {
+  const toggle = item.querySelector('button')
+  if (!toggle) throw new Error('Expected tree item toggle')
+  return toggle
 }
 
 // =============================================================================
@@ -312,6 +334,81 @@ describe('Sidebar Search', () => {
     expect(production).toHaveAttribute('data-selected', 'true')
     expect(development).toHaveAttribute('data-selected', 'true')
     expect(test).toHaveAttribute('data-selected', 'true')
+  })
+
+  it('shift-click selects a reverse range in visible tree order', () => {
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const production = getTreeItemWithText(container, 'Production Server')
+    const development = getTreeItemWithText(container, 'Development Server')
+    const test = getTreeItemWithText(container, 'Test Environment')
+
+    fireEvent.click(test)
+    fireEvent.click(development, { shiftKey: true })
+
+    expect(getVisibleNodeIds(container)).toEqual(['conn:conn2', 'conn:conn1', 'conn:conn3'])
+    expect(development).toHaveAttribute('data-selected', 'true')
+    expect(production).toHaveAttribute('data-selected', 'true')
+    expect(test).toHaveAttribute('data-selected', 'true')
+  })
+
+  it('uses favorite database order for shift selection ranges', async () => {
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const production = getTreeItemWithText(container, 'Production Server')
+    fireEvent.doubleClick(production)
+
+    await screen.findByText('myapp_production')
+    const staging = getTreeItemWithText(container, 'myapp_staging')
+    fireEvent.click(within(staging).getByRole('button', { name: 'Add to favorites' }))
+
+    await waitFor(() => {
+      expect(getVisibleNodeIds(container)).toEqual([
+        'conn:conn2',
+        'conn:conn1',
+        'db:conn1:myapp_staging',
+        'db:conn1:analytics',
+        'db:conn1:myapp_production',
+        'conn:conn3',
+      ])
+    })
+
+    const analytics = getTreeItemWithText(container, 'analytics')
+    const productionDb = getTreeItemWithText(container, 'myapp_production')
+    fireEvent.click(staging)
+    fireEvent.click(productionDb, { shiftKey: true })
+
+    expect(staging).toHaveAttribute('data-selected', 'true')
+    expect(analytics).toHaveAttribute('data-selected', 'true')
+    expect(productionDb).toHaveAttribute('data-selected', 'true')
+  })
+
+  it('prunes descendants selected before a nested folder is collapsed', async () => {
+    mockFolders = [
+      { id: 'parent', name: 'Parent' },
+      { id: 'child', name: 'Child', parentId: 'parent' },
+    ]
+    mockConnections = [{ id: 'conn1', name: 'Nested Server', uri: 'mongodb://localhost:27017', folderId: 'child' }]
+
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const parent = getTreeItemWithText(container, 'Parent')
+    fireEvent.click(getTreeToggle(parent))
+    await screen.findByText('Child')
+
+    const child = getTreeItemWithText(container, 'Child')
+    fireEvent.click(getTreeToggle(child))
+    await screen.findByText('Nested Server')
+
+    const nestedServer = getTreeItemWithText(container, 'Nested Server')
+    fireEvent.click(nestedServer)
+    expect(nestedServer).toHaveAttribute('data-selected', 'true')
+
+    fireEvent.click(getTreeToggle(parent))
+    await waitFor(() => {
+      expect(findTreeItemWithText(container, 'Nested Server')).toBe(false)
+    })
+
+    fireEvent.click(getTreeToggle(parent))
+    await screen.findByText('Nested Server')
+    expect(getTreeItemWithText(container, 'Nested Server')).toHaveAttribute('data-selected', 'false')
   })
 
   it('does not multi-select different resource types', async () => {
