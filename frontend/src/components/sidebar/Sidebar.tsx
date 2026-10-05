@@ -122,7 +122,21 @@ export default function Sidebar({
   const lastAccessedDbNodeRef = useRef<string | null>(null)
 
   const [collectionsMap, setCollectionsMap] = useState<Record<string, CollectionInfo[]>>({})
+  const [searchMetadataLoading, setSearchMetadataLoading] = useState(0)
+  const [searchMetadataErrors, setSearchMetadataErrors] = useState<string[]>([])
   const selectedItemIds = useMemo(() => new Set(selectedItems.map(item => item.id)), [selectedItems])
+  const metadataCacheRef = useRef({ databases, collectionsMap })
+  const metadataRequestsRef = useRef(new Set<string>())
+  const activeConnectionIdsRef = useRef(new Set(activeConnections))
+  const searchGenerationRef = useRef(0)
+
+  useEffect(() => {
+    metadataCacheRef.current = { databases, collectionsMap }
+  }, [databases, collectionsMap])
+
+  useEffect(() => {
+    activeConnectionIdsRef.current = new Set(activeConnections)
+  }, [activeConnections])
 
   const folderHelpers = useMemo((): FolderHelpers => {
     const sortFolders = (folderList: Folder[]): Folder[] =>
@@ -153,13 +167,82 @@ export default function Sidebar({
   }, [folders])
   useEffect(() => {
     activeConnections.forEach(connId => {
-      if (!databases[connId] && go?.ListDatabases) {
-        go.ListDatabases(connId).then(dbs => {
+      const requestKey = `databases:${connId}`
+      if (databases[connId] || !go?.ListDatabases || metadataRequestsRef.current.has(requestKey)) return
+      metadataRequestsRef.current.add(requestKey)
+      void go.ListDatabases(connId).then(dbs => {
+        if (activeConnectionIdsRef.current.has(connId)) {
           setDatabases(prev => ({ ...prev, [connId]: dbs }))
-        }).catch(console.error)
-      }
+        }
+      }).catch(console.error).finally(() => {
+        metadataRequestsRef.current.delete(requestKey)
+      })
     })
-  }, [activeConnections])
+  }, [activeConnections, databases])
+
+  useEffect(() => {
+    const query = searchQuery.trim()
+    if (!query) {
+      searchGenerationRef.current += 1
+      setSearchMetadataLoading(0)
+      setSearchMetadataErrors([])
+      return
+    }
+
+    const generation = ++searchGenerationRef.current
+    let cancelled = false
+    setSearchMetadataErrors([])
+
+    const startRequest = (key: string, request: () => Promise<void>): void => {
+      if (metadataRequestsRef.current.has(key)) return
+      metadataRequestsRef.current.add(key)
+      setSearchMetadataLoading(previous => previous + 1)
+      void request().catch(() => {
+        if (!cancelled && searchGenerationRef.current === generation) {
+          const target = key.replace(/^databases:/, '').replace(/^collections:/, '').replace(':', '/')
+          setSearchMetadataErrors(previous => previous.includes(target) ? previous : [...previous, target])
+        }
+      }).finally(() => {
+        metadataRequestsRef.current.delete(key)
+        if (!cancelled && searchGenerationRef.current === generation) {
+          setSearchMetadataLoading(previous => Math.max(0, previous - 1))
+        }
+      })
+    }
+
+    const loadCollections = (connId: string, dbName: string): void => {
+      const cacheKey = `${connId}:${dbName}`
+      const listCollections = go?.ListCollections
+      if (metadataCacheRef.current.collectionsMap[cacheKey] || !listCollections) return
+      startRequest(`collections:${cacheKey}`, async () => {
+        const loadedCollections = await listCollections(connId, dbName)
+        if (!cancelled && searchGenerationRef.current === generation && activeConnectionIdsRef.current.has(connId)) {
+          setCollectionsMap(previous => ({ ...previous, [cacheKey]: loadedCollections }))
+        }
+      })
+    }
+
+    activeConnections.forEach(connId => {
+      const cachedDatabases = metadataCacheRef.current.databases[connId]
+      if (cachedDatabases) {
+        cachedDatabases.forEach(database => loadCollections(connId, database.name))
+        return
+      }
+      const listDatabases = go?.ListDatabases
+      if (!listDatabases) return
+      startRequest(`databases:${connId}`, async () => {
+        const loadedDatabases = await listDatabases(connId)
+        if (!cancelled && searchGenerationRef.current === generation && activeConnectionIdsRef.current.has(connId)) {
+          setDatabases(previous => ({ ...previous, [connId]: loadedDatabases }))
+          loadedDatabases.forEach(database => loadCollections(connId, database.name))
+        }
+      })
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [searchQuery, activeConnections, databases])
 
 
   useEffect(() => {
@@ -299,21 +382,34 @@ export default function Sidebar({
 
   const { filteredConnections, matchInfo, autoExpandConnections, autoExpandDatabases } = searchResults
 
-  useEffect(() => {
-    if (!searchQuery.trim()) return
-
-    Object.keys(autoExpandConnections).forEach(connId => {
-      if (autoExpandConnections[connId] && !expandedConnections[connId]) {
-        setExpandedConnections(prev => ({ ...prev, [connId]: true }))
+  const matchingFolderIds = useMemo(() => {
+    if (!searchQuery.trim()) return new Set<string>()
+    const foldersById = new Map(folders.map(folder => [folder.id, folder]))
+    const ids = new Set<string>()
+    filteredConnections.forEach(connection => {
+      let folderId = connection.folderId
+      while (folderId && !ids.has(folderId)) {
+        ids.add(folderId)
+        folderId = foldersById.get(folderId)?.parentId
       }
     })
+    return ids
+  }, [searchQuery, filteredConnections, folders])
 
-    Object.keys(autoExpandDatabases).forEach(key => {
-      if (autoExpandDatabases[key] && !expandedDatabases[key]) {
-        setExpandedDatabases(prev => ({ ...prev, [key]: true }))
-      }
-    })
-  }, [searchQuery, autoExpandConnections, autoExpandDatabases])
+  const visibleExpandedFolders = useMemo(() => {
+    if (!searchQuery.trim()) return expandedFolders
+    return { ...expandedFolders, ...Object.fromEntries(Array.from(matchingFolderIds, id => [id, true])) }
+  }, [searchQuery, expandedFolders, matchingFolderIds])
+
+  const visibleExpandedConnections = useMemo(() => {
+    if (!searchQuery.trim()) return expandedConnections
+    return { ...expandedConnections, ...autoExpandConnections }
+  }, [searchQuery, expandedConnections, autoExpandConnections])
+
+  const visibleExpandedDatabases = useMemo(() => {
+    if (!searchQuery.trim()) return expandedDatabases
+    return { ...expandedDatabases, ...autoExpandDatabases }
+  }, [searchQuery, expandedDatabases, autoExpandDatabases])
 
   const sortConnections = (connList: ExtendedSavedConnection[]): ExtendedSavedConnection[] =>
     [...connList].sort((a, b) => {
@@ -372,7 +468,7 @@ export default function Sidebar({
 
     const addFolder = (folder: Folder, _index: number, _totalSiblings: number, parentNodeId: string | null = null): void => {
       const folderNodeId = `folder:${folder.id}`
-      const isExpanded = expandedFolders[folder.id]
+      const isExpanded = visibleExpandedFolders[folder.id]
       const folderConnections = connectionsByFolder[folder.id] || []
       const childFolders = getChildFolders(folder.id)
       const hasChildren = folderConnections.length > 0 || childFolders.length > 0
@@ -401,7 +497,7 @@ export default function Sidebar({
       const connNodeId = `conn:${conn.id}`
       const isConnected = activeConnections.includes(conn.id)
       const connDatabases = databases[conn.id] || []
-      const isExpanded = expandedConnections[conn.id]
+      const isExpanded = visibleExpandedConnections[conn.id]
 
       nodes.push({
         id: connNodeId,
@@ -429,7 +525,7 @@ export default function Sidebar({
       const connId = conn.id
       const dbNodeId = `db:${connId}:${db.name}`
       const dbExpandKey = `${connId}:${db.name}`
-      const isExpanded = expandedDatabases[dbExpandKey]
+      const isExpanded = visibleExpandedDatabases[dbExpandKey]
       const collections = collectionsMap[dbExpandKey] || []
       const hasCollections = collections.length > 0
 
@@ -480,9 +576,9 @@ export default function Sidebar({
     connectionsByFolder,
     activeConnections,
     databases,
-    expandedFolders,
-    expandedConnections,
-    expandedDatabases,
+    visibleExpandedFolders,
+    visibleExpandedConnections,
+    visibleExpandedDatabases,
     collectionsMap,
     searchQuery,
     matchInfo,
@@ -1210,9 +1306,9 @@ export default function Sidebar({
     dbSortMode,
     focusedNodeId,
     onNodeFocus: setFocusedNodeId,
-    expandedConnections,
+    expandedConnections: visibleExpandedConnections,
     setExpandedConnections,
-    expandedDatabases,
+    expandedDatabases: visibleExpandedDatabases,
     setExpandedDatabases,
     collectionsMap,
     onShowContextMenu: showContextMenu,
@@ -1267,8 +1363,8 @@ export default function Sidebar({
     handleToggleDatabaseFavorite,
     dbSortMode,
     focusedNodeId,
-    expandedConnections,
-    expandedDatabases,
+    visibleExpandedConnections,
+    visibleExpandedDatabases,
     collectionsMap,
     activeConnections,
     connect,
@@ -1369,7 +1465,7 @@ export default function Sidebar({
         level={level}
         childFolders={childFolders}
         folderConnections={folderConnections}
-        expanded={expandedFolders[folder.id] ?? false}
+        expanded={visibleExpandedFolders[folder.id] ?? false}
         onToggle={() => toggleFolder(folder.id)}
         onContextMenu={handleContextMenu}
         focusedNodeId={focusedNodeId}
@@ -1446,6 +1542,14 @@ export default function Sidebar({
             )}
           </div>
         </div>
+
+        {searchQuery.trim() && (
+          <div className="px-3 py-1 text-xs text-text-muted border-b border-border" aria-live="polite">
+            <span>Searching {activeConnections.length} connected server{activeConnections.length === 1 ? '' : 's'}</span>
+            {searchMetadataLoading > 0 && <span> · Loading metadata…</span>}
+            {searchMetadataErrors.length > 0 && <span className="text-warning"> · Partial results: {searchMetadataErrors.join(', ')} could not be loaded</span>}
+          </div>
+        )}
 
         {/* Action buttons - draggable with no-drag on buttons */}
         <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border titlebar-drag">

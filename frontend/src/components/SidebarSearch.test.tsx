@@ -205,6 +205,20 @@ describe('Sidebar Search', () => {
     expect(findTreeItemWithText(container, 'Test Environment')).toBe(false)
   })
 
+  it('loads unexpanded connected metadata to find matching collections', async () => {
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+
+    fireEvent.change(searchInput, { target: { value: 'users' } })
+
+    expect(screen.getByText('Searching 1 connected server')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(window.go?.main?.App?.ListCollections).toHaveBeenCalledWith('conn1', 'myapp_production')
+      expect(findTreeItemWithText(container, 'users')).toBe(true)
+    })
+    expect(mockConnect).not.toHaveBeenCalledWith('conn2')
+  })
+
   it('alt-click multi-selects connections and deselects selected connections', () => {
     const { container } = render(<Sidebar {...defaultProps} />)
     const production = getTreeItemWithText(container, 'Production Server')

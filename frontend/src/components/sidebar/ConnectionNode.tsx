@@ -156,7 +156,7 @@ export function ConnectionNode({
     const wasExpanded = getDbExpanded(dbName)
     setDbExpanded(dbName, !wasExpanded)
     if (!wasExpanded) {
-      loadCollections(dbName)
+      if (!searchQuery) loadCollections(dbName)
       goBindings?.UpdateDatabaseAccessed?.(connection.id, dbName).catch(() => {})
       onDatabaseAccessed?.(connection.id, dbName)
     }
@@ -167,7 +167,7 @@ export function ConnectionNode({
     databases.forEach(db => {
       const isExpanded = getDbExpanded(db.name)
       const hasCollections = collectionsMap[`${connection.id}:${db.name}`]
-      if (isExpanded && !hasCollections) {
+      if (!searchQuery && isExpanded && !hasCollections) {
         loadCollections(db.name)
       }
     })
