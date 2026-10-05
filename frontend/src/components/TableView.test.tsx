@@ -182,6 +182,27 @@ describe('TableView Field Masking', () => {
   })
 
   describe('header context menu', () => {
+    it('opens visible column actions and emits a server sort action', () => {
+      const onSort = vi.fn()
+      render(<TableView {...defaultProps} onSort={onSort} />)
+
+      fireEvent.click(screen.getByLabelText('Column actions for name'))
+      fireEvent.click(screen.getByText('Sort ascending'))
+
+      expect(onSort).toHaveBeenCalledWith('name', 1)
+    })
+
+    it('exposes row actions and filters with the original typed value', () => {
+      const onFilterByValue = vi.fn()
+      render(<TableView {...defaultProps} onFilterByValue={onFilterByValue} />)
+
+      fireEvent.click(screen.getByLabelText('Document actions for row 1'))
+      fireEvent.contextMenu(screen.getByText('John Doe'))
+      fireEvent.click(screen.getByText('Filter by this value'))
+
+      expect(onFilterByValue).toHaveBeenCalledWith('name', 'John Doe')
+    })
+
     it('shows context menu on right-click', () => {
       render(<TableView {...defaultProps} />)
 
