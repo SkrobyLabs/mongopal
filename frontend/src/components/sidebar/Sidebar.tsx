@@ -151,7 +151,6 @@ export default function Sidebar({
 
     return { rootFolders, getChildFolders, getDescendantIds, getFolderDepth }
   }, [folders])
-
   useEffect(() => {
     activeConnections.forEach(connId => {
       if (!databases[connId] && go?.ListDatabases) {
@@ -161,6 +160,7 @@ export default function Sidebar({
       }
     })
   }, [activeConnections])
+
 
   useEffect(() => {
     if (go?.ListFavorites) {
@@ -340,6 +340,29 @@ export default function Sidebar({
     return byFolder
   }, [filteredConnections])
 
+  const sortDatabases = useCallback((connId: string, databaseList: DatabaseInfoWithAccess[]): DatabaseInfoWithAccess[] => (
+    [...databaseList].sort((a, b) => {
+      const aIsFavorite = databaseFavorites.includes(`db:${connId}:${a.name}`)
+      const bIsFavorite = databaseFavorites.includes(`db:${connId}:${b.name}`)
+      if (aIsFavorite !== bIsFavorite) return aIsFavorite ? -1 : 1
+      if (dbSortMode === 'lastAccessed') {
+        const aAccessed = a.lastAccessedAt ? new Date(a.lastAccessedAt).getTime() : 0
+        const bAccessed = b.lastAccessedAt ? new Date(b.lastAccessedAt).getTime() : 0
+        if (aAccessed !== bAccessed) return bAccessed - aAccessed
+      }
+      return a.name.localeCompare(b.name)
+    })
+  ), [databaseFavorites, dbSortMode])
+
+  const sortCollections = useCallback((connId: string, dbName: string, collectionList: CollectionInfo[]): CollectionInfo[] => (
+    [...collectionList].sort((a, b) => {
+      const aIsFavorite = favorites.has(`${connId}:${dbName}:${a.name}`)
+      const bIsFavorite = favorites.has(`${connId}:${dbName}:${b.name}`)
+      if (aIsFavorite !== bIsFavorite) return aIsFavorite ? -1 : 1
+      return a.name.localeCompare(b.name)
+    })
+  ), [favorites])
+
   const visibleNodes = useMemo((): VisibleNode[] => {
     const nodes: VisibleNode[] = []
 
@@ -392,24 +415,9 @@ export default function Sidebar({
       })
 
       if (isExpanded && isConnected) {
-        // Sort databases the same way as visual display for consistent keyboard navigation
-        const sortedDatabases = [...connDatabases].sort((a, b) => {
-          const aKey = `db:${conn.id}:${a.name}`
-          const bKey = `db:${conn.id}:${b.name}`
-          const aIsFav = databaseFavorites?.includes(aKey)
-          const bIsFav = databaseFavorites?.includes(bKey)
-
-          // Favorites first
-          if (aIsFav !== bIsFav) return aIsFav ? -1 : 1
-
-          // Then by sort mode
-          if (dbSortMode === 'lastAccessed') {
-            const aAccessed = a.lastAccessedAt ? new Date(a.lastAccessedAt).getTime() : 0
-            const bAccessed = b.lastAccessedAt ? new Date(b.lastAccessedAt).getTime() : 0
-            if (aAccessed !== bAccessed) return bAccessed - aAccessed
-          }
-          return a.name.localeCompare(b.name)
-        })
+        const connectionMatches = matchInfo[conn.id]
+        const sortedDatabases = sortDatabases(conn.id, connDatabases)
+          .filter(db => !searchQuery || connectionMatches?.matchedConnection || connectionMatches?.matchedDatabases.includes(db.name) || (connectionMatches?.matchedCollections[db.name] || []).length > 0)
 
         sortedDatabases.forEach((db, dbIndex) => {
           addDatabase(conn, db, dbIndex, sortedDatabases.length, connNodeId)
@@ -436,8 +444,13 @@ export default function Sidebar({
         parentId,
       })
 
-      if (isExpanded && collections.length > 0) {
-        collections.forEach((coll) => {
+      const connectionMatches = matchInfo[conn.id]
+      const filteredCollections = searchQuery && !connectionMatches?.matchedConnection && !connectionMatches?.matchedDatabases.includes(db.name) && (connectionMatches?.matchedCollections[db.name] || []).length > 0
+        ? collections.filter(coll => connectionMatches?.matchedCollections[db.name].includes(coll.name))
+        : collections
+
+      if (isExpanded && filteredCollections.length > 0) {
+        sortCollections(connId, db.name, filteredCollections).forEach((coll) => {
           const collNodeId = `coll:${connId}:${db.name}:${coll.name}`
           nodes.push({
             id: collNodeId,
@@ -454,7 +467,7 @@ export default function Sidebar({
       }
     }
 
-    const rootFolders = folders.filter(f => !f.parentId)
+    const rootFolders = folderHelpers.rootFolders
     rootFolders.forEach((folder, idx) => addFolder(folder, idx, rootFolders.length + rootConnections.length))
 
     rootConnections.forEach((conn, idx) => addConnection(conn, rootFolders.length + idx, rootFolders.length + rootConnections.length))
@@ -462,6 +475,7 @@ export default function Sidebar({
     return nodes
   }, [
     folders,
+    folderHelpers.rootFolders,
     rootConnections,
     connectionsByFolder,
     activeConnections,
@@ -470,9 +484,22 @@ export default function Sidebar({
     expandedConnections,
     expandedDatabases,
     collectionsMap,
-    dbSortMode,
-    databaseFavorites,
+    searchQuery,
+    matchInfo,
+    sortDatabases,
+    sortCollections,
   ])
+
+  useEffect(() => {
+    const visibleSelectableIds = new Set(visibleNodes.filter(node => node.type !== 'folder').map(node => node.id))
+    setSelectedItems(previous => {
+      const next = previous.filter(item => visibleSelectableIds.has(item.id))
+      return next.length === previous.length ? previous : next
+    })
+    if (lastSelectedItemId && !visibleSelectableIds.has(lastSelectedItemId)) {
+      setLastSelectedItemId(null)
+    }
+  }, [visibleNodes, lastSelectedItemId])
 
   // Scroll last accessed database into view after reordering
   useEffect(() => {
@@ -863,12 +890,26 @@ export default function Sidebar({
   }
 
   const handleDropDatabase = (connId: string, dbName: string, removeFromState: (dbName: string) => void): void => {
+    const connection = connections.find(item => item.id === connId) as ExtendedSavedConnection | undefined
+    const target: SidebarSelectionItem = {
+      id: `db:${connId}:${dbName}`,
+      type: 'database',
+      connectionId: connId,
+      connectionName: connection?.name,
+      databaseName: dbName,
+      readOnly: connection?.readOnly,
+    }
+    if (!validateDestructiveTargets([target], 'database')) return
     setConfirmDialog({
       title: `Drop Database "${dbName}"?`,
-      message: `This will permanently delete the database "${dbName}" and ALL its collections. This action cannot be undone.`,
+      message: `This will permanently delete ${formatNamespace(target)} and ALL its collections. This action cannot be undone.`,
       confirmText: 'Drop Database',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets([target], 'database')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           await dropDatabase(connId, dbName)
           closeTabsForDatabase(connId, dbName)
@@ -887,12 +928,27 @@ export default function Sidebar({
   }
 
   const handleDropCollection = (connId: string, dbName: string, collName: string, removeFromState: (dbName: string, collName: string) => void): void => {
+    const connection = connections.find(item => item.id === connId) as ExtendedSavedConnection | undefined
+    const target: SidebarSelectionItem = {
+      id: `coll:${connId}:${dbName}:${collName}`,
+      type: 'collection',
+      connectionId: connId,
+      connectionName: connection?.name,
+      databaseName: dbName,
+      collectionName: collName,
+      readOnly: connection?.readOnly,
+    }
+    if (!validateDestructiveTargets([target], 'collection')) return
     setConfirmDialog({
       title: `Drop Collection "${collName}"?`,
-      message: `This will permanently delete the collection "${collName}" and ALL its documents. This action cannot be undone.`,
+      message: `This will permanently delete ${formatNamespace(target)} and ALL its documents. This action cannot be undone.`,
       confirmText: 'Drop Collection',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets([target], 'collection')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           await dropCollection(connId, dbName, collName)
           closeTabsForCollection(connId, dbName, collName)
@@ -907,12 +963,27 @@ export default function Sidebar({
   }
 
   const handleClearCollection = (connId: string, dbName: string, collName: string): void => {
+    const connection = connections.find(item => item.id === connId) as ExtendedSavedConnection | undefined
+    const target: SidebarSelectionItem = {
+      id: `coll:${connId}:${dbName}:${collName}`,
+      type: 'collection',
+      connectionId: connId,
+      connectionName: connection?.name,
+      databaseName: dbName,
+      collectionName: collName,
+      readOnly: connection?.readOnly,
+    }
+    if (!validateDestructiveTargets([target], 'collection')) return
     setConfirmDialog({
       title: `Clear Collection "${collName}"?`,
-      message: `This will delete ALL documents in the collection "${collName}". The collection structure will be preserved. This action cannot be undone.`,
+      message: `This will delete ALL documents in ${formatNamespace(target)}. The collection structure will be preserved. This action cannot be undone.`,
       confirmText: 'Clear Collection',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets([target], 'collection')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           await clearCollection(connId, dbName, collName)
           notify.success(`Collection "${collName}" cleared`)
@@ -929,10 +1000,25 @@ export default function Sidebar({
     setLastSelectedItemId(null)
   }
 
-  const compactSelectionLabel = (items: SidebarSelectionItem[], getName: (item: SidebarSelectionItem) => string | undefined): string => {
-    const names = items.map(getName).filter((name): name is string => Boolean(name))
-    if (names.length <= 3) return names.map(name => `"${name}"`).join(', ')
-    return `${names.slice(0, 3).map(name => `"${name}"`).join(', ')} and ${names.length - 3} more`
+  const formatNamespace = (item: SidebarSelectionItem): string => {
+    const connectionName = item.connectionName || connections.find(connection => connection.id === item.connectionId)?.name || item.connectionId
+    if (item.collectionName) return `${connectionName}/${item.databaseName}/${item.collectionName}`
+    if (item.databaseName) return `${connectionName}/${item.databaseName}`
+    return connectionName
+  }
+
+  const validateDestructiveTargets = (items: SidebarSelectionItem[], type: SidebarSelectionItem['type']): boolean => {
+    const visibleIds = new Set(Array.from(document.querySelectorAll<HTMLElement>('[data-node-id]'))
+      .map(node => node.dataset.nodeId)
+      .filter((id): id is string => Boolean(id)))
+    const ids = new Set(items.map(item => item.id))
+    const isValid = items.length > 0
+      && ids.size === items.length
+      && items.every(item => item.type === type && visibleIds.has(item.id) && (type === 'connection' || !item.readOnly))
+    if (!isValid) {
+      notify.warning('The selection changed or is no longer visible. Review the visible items and try again.')
+    }
+    return isValid
   }
 
   const handleConnectConnections = (items: SidebarSelectionItem[]): void => {
@@ -966,12 +1052,17 @@ export default function Sidebar({
 
   const handleDeleteConnections = (items: SidebarSelectionItem[]): void => {
     const uniqueItems = Array.from(new Map(items.map(item => [item.connectionId, item])).values())
+    if (!validateDestructiveTargets(uniqueItems, 'connection')) return
     setConfirmDialog({
       title: `Delete ${uniqueItems.length} Connections?`,
-      message: `Delete ${compactSelectionLabel(uniqueItems, item => item.connectionName)}?\n\nThis action cannot be undone.`,
+      message: `Delete the following connections:\n\n${uniqueItems.map(formatNamespace).join('\n')}\n\nThis action cannot be undone.`,
       confirmText: 'Delete Connections',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets(uniqueItems, 'connection')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           for (const item of uniqueItems) {
             if (activeConnections.includes(item.connectionId)) {
@@ -990,12 +1081,17 @@ export default function Sidebar({
 
   const handleDropDatabases = (items: SidebarSelectionItem[]): void => {
     const targets = items.filter(item => item.databaseName)
+    if (!validateDestructiveTargets(targets, 'database')) return
     setConfirmDialog({
       title: `Drop ${targets.length} Databases?`,
-      message: `This will permanently delete ${compactSelectionLabel(targets, item => item.databaseName)} and ALL their collections. This action cannot be undone.`,
+      message: `This will permanently delete the following databases and ALL their collections:\n\n${targets.map(formatNamespace).join('\n')}\n\nThis action cannot be undone.`,
       confirmText: 'Drop Databases',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets(targets, 'database')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           for (const item of targets) {
             await dropDatabase(item.connectionId, item.databaseName!)
@@ -1028,12 +1124,17 @@ export default function Sidebar({
 
   const handleDropCollections = (items: SidebarSelectionItem[]): void => {
     const targets = items.filter(item => item.databaseName && item.collectionName)
+    if (!validateDestructiveTargets(targets, 'collection')) return
     setConfirmDialog({
       title: `Drop ${targets.length} Collections?`,
-      message: `This will permanently delete ${compactSelectionLabel(targets, item => item.collectionName)} and ALL their documents. This action cannot be undone.`,
+      message: `This will permanently delete the following collections and ALL their documents:\n\n${targets.map(formatNamespace).join('\n')}\n\nThis action cannot be undone.`,
       confirmText: 'Drop Collections',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets(targets, 'collection')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           for (const item of targets) {
             await dropCollection(item.connectionId, item.databaseName!, item.collectionName!)
@@ -1060,12 +1161,17 @@ export default function Sidebar({
 
   const handleClearCollections = (items: SidebarSelectionItem[]): void => {
     const targets = items.filter(item => item.databaseName && item.collectionName)
+    if (!validateDestructiveTargets(targets, 'collection')) return
     setConfirmDialog({
       title: `Clear ${targets.length} Collections?`,
-      message: `This will delete ALL documents in ${compactSelectionLabel(targets, item => item.collectionName)}. The collection structures will be preserved. This action cannot be undone.`,
+      message: `This will delete ALL documents in the following collections:\n\n${targets.map(formatNamespace).join('\n')}\n\nThe collection structures will be preserved. This action cannot be undone.`,
       confirmText: 'Clear Collections',
       confirmStyle: 'danger',
       onConfirm: async () => {
+        if (!validateDestructiveTargets(targets, 'collection')) {
+          setConfirmDialog(null)
+          return
+        }
         try {
           for (const item of targets) {
             await clearCollection(item.connectionId, item.databaseName!, item.collectionName!)

@@ -295,11 +295,59 @@ describe('Sidebar Search', () => {
     const stagingDb = getTreeItemWithText(container, 'myapp_staging')
     fireEvent.click(productionDb, { altKey: true })
     fireEvent.click(stagingDb, { altKey: true })
+    expect(productionDb).toHaveAttribute('data-selected', 'true')
+    expect(stagingDb).toHaveAttribute('data-selected', 'true')
     fireEvent.contextMenu(stagingDb)
 
     expect(screen.getByText('Drop Databases...')).toBeInTheDocument()
     expect(screen.queryByText('Drop Database...')).not.toBeInTheDocument()
     expect(screen.queryByText('Import...')).not.toBeInTheDocument()
+  })
+
+  it('prunes selected databases that become hidden by a search filter', async () => {
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const production = getTreeItemWithText(container, 'Production Server')
+    fireEvent.doubleClick(production)
+    await screen.findByText('myapp_production')
+
+    const productionDb = getTreeItemWithText(container, 'myapp_production')
+    const stagingDb = getTreeItemWithText(container, 'myapp_staging')
+    fireEvent.click(productionDb, { altKey: true })
+    fireEvent.click(stagingDb, { altKey: true })
+
+    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+    fireEvent.change(searchInput, { target: { value: 'myapp_staging' } })
+    await waitFor(() => {
+      expect(getTreeItemWithText(container, 'myapp_staging')).toHaveAttribute('data-selected', 'true')
+    })
+
+    fireEvent.change(searchInput, { target: { value: '' } })
+    await waitFor(() => {
+      expect(getTreeItemWithText(container, 'myapp_production')).toHaveAttribute('data-selected', 'false')
+      expect(getTreeItemWithText(container, 'myapp_staging')).toHaveAttribute('data-selected', 'true')
+    })
+  })
+
+  it('cancels a database drop when a confirmed target becomes hidden', async () => {
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const production = getTreeItemWithText(container, 'Production Server')
+    fireEvent.doubleClick(production)
+    await screen.findByText('myapp_production')
+
+    const productionDb = getTreeItemWithText(container, 'myapp_production')
+    const stagingDb = getTreeItemWithText(container, 'myapp_staging')
+    fireEvent.click(productionDb, { altKey: true })
+    fireEvent.click(stagingDb, { altKey: true })
+    fireEvent.contextMenu(stagingDb)
+    fireEvent.click(screen.getByText('Drop Databases...'))
+
+    expect(screen.getByText(/Production Server\/myapp_production/)).toBeInTheDocument()
+    expect(screen.getByText(/Production Server\/myapp_staging/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('Search connections, databases, collections...'), { target: { value: 'myapp_production' } })
+    fireEvent.click(screen.getByText('Drop Databases'))
+
+    expect(mockDropDatabase).not.toHaveBeenCalled()
   })
 
   it('shows clear button when search has text', () => {
