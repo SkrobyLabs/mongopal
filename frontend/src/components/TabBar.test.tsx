@@ -56,6 +56,7 @@ describe('TabBar', () => {
     goToTab: vi.fn(),
     closeActiveTab: vi.fn(),
     registerCloseHandler: vi.fn(() => vi.fn()),
+    registerDraftFlushHandler: vi.fn(() => vi.fn()),
     draftsLoaded: true,
     getContentDraft: vi.fn(),
     saveContentDraft: vi.fn(),

@@ -68,6 +68,7 @@ export interface UseQueryExecutionOptions {
     loaded: boolean
     get: (tabId: string) => { query?: string; sqlQuery?: string; queryMode?: QueryEditorMode } | undefined
     save: (tabId: string, draft: { query: string; sqlQuery: string; queryMode: QueryEditorMode }) => Promise<void>
+    registerFlush?: (handler: () => Promise<void>) => () => void
   }
 }
 
@@ -212,6 +213,8 @@ export function useQueryExecution({
   const [queryMode, setQueryMode] = useState<QueryEditorMode>('mongo')
   const [sqlQuery, setSqlQuery] = useState<string>(() => buildDefaultSql(collection))
   const draftHydratedRef = useRef<boolean>(false)
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draftWriteRef = useRef<Promise<void> | null>(null)
   const skipInitialResetRef = useRef<boolean>(false)
   const [resultKind, setResultKind] = useState<'find' | 'aggregate' | 'script'>('find')
   const [documents, setDocuments] = useState<MongoDocument[]>([])
@@ -347,15 +350,51 @@ export function useQueryExecution({
     draftHydratedRef.current = true
   }, [draftStorage, tabId])
 
+  const persistQueryDraft = useCallback(async (): Promise<void> => {
+    if (!draftStorage) return
+    try {
+      await draftStorage.save(tabId, { query, sqlQuery, queryMode })
+    } catch (error) {
+      notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }, [draftStorage, tabId, query, sqlQuery, queryMode, notify])
+
+  const writeQueryDraft = useCallback((): Promise<void> => {
+    const write = persistQueryDraft()
+    draftWriteRef.current = write
+    void write.finally(() => {
+      if (draftWriteRef.current === write) draftWriteRef.current = null
+    })
+    return write
+  }, [persistQueryDraft])
+
   useEffect(() => {
     if (!draftStorage?.loaded || !draftHydratedRef.current) return
     const timer = setTimeout(() => {
-      void Promise.resolve(draftStorage.save(tabId, { query, sqlQuery, queryMode })).catch((error) => {
-        notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
-      })
+      draftSaveTimerRef.current = null
+      void writeQueryDraft()
     }, 250)
-    return () => clearTimeout(timer)
-  }, [draftStorage, tabId, query, sqlQuery, queryMode, notify])
+    draftSaveTimerRef.current = timer
+    return () => {
+      clearTimeout(timer)
+      if (draftSaveTimerRef.current === timer) draftSaveTimerRef.current = null
+    }
+  }, [draftStorage?.loaded, writeQueryDraft])
+
+  const flushPendingQueryDraft = useCallback(async (): Promise<void> => {
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current)
+      draftSaveTimerRef.current = null
+      await writeQueryDraft()
+      return
+    }
+    await draftWriteRef.current
+  }, [writeQueryDraft])
+
+  useEffect(() => {
+    if (!draftStorage?.loaded || !draftHydratedRef.current || !draftStorage.registerFlush) return
+    return draftStorage.registerFlush(flushPendingQueryDraft)
+  }, [draftStorage?.loaded, draftStorage?.registerFlush, flushPendingQueryDraft])
 
   // Reset both editor buffers when collection changes (mode is preserved; the
   // active editor shows its mode's fresh default).

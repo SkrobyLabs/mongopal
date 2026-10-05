@@ -12,6 +12,8 @@ const tabMocks = vi.hoisted(() => ({
   clearContentDraft: vi.fn(() => Promise.resolve()),
   saveContentDraft: vi.fn(() => Promise.resolve()),
   registerCloseHandler: vi.fn(),
+  registerDraftFlushHandler: vi.fn(),
+  getContentDraft: vi.fn(),
 }))
 
 // =============================================================================
@@ -171,10 +173,11 @@ vi.mock('./contexts/TabContext', async () => {
       markTabActivated: vi.fn(),
       updateTabDocument: vi.fn(),
       draftsLoaded: true,
-      getContentDraft: vi.fn(),
+      getContentDraft: tabMocks.getContentDraft,
       saveContentDraft: tabMocks.saveContentDraft,
       clearContentDraft: tabMocks.clearContentDraft,
       registerCloseHandler: tabMocks.registerCloseHandler,
+      registerDraftFlushHandler: tabMocks.registerDraftFlushHandler,
       convertViewOnlyToEditable: mockConvertViewOnlyToEditable,
     }),
   }
@@ -198,10 +201,12 @@ describe('DocumentEditView', () => {
     tabMocks.closeHandler = null
     tabMocks.clearContentDraft.mockClear()
     tabMocks.saveContentDraft.mockClear()
+    tabMocks.getContentDraft.mockReset()
     tabMocks.registerCloseHandler.mockImplementation((_tabId, handler) => {
       tabMocks.closeHandler = handler as () => Promise<boolean>
       return vi.fn()
     })
+    tabMocks.registerDraftFlushHandler.mockImplementation(() => vi.fn())
   })
 
   describe('rendering', () => {
@@ -610,6 +615,32 @@ describe('DocumentEditView', () => {
       })
 
       expect(screen.getByText('Draft recovery is unavailable: disk full')).toBeInTheDocument()
+    })
+
+    it('keeps recovered content when the document initializer runs in the same effect pass', async () => {
+      tabMocks.getContentDraft.mockReturnValue({ content: '{ invalid', baseline: '{"_id":"doc123"}' })
+      renderEditor()
+
+      await act(async () => { await Promise.resolve() })
+
+      expect(screen.getByTestId('mock-editor')).toHaveValue('{ invalid')
+    })
+
+    it('flushes a pending document draft through the desktop close handshake', async () => {
+      let flush: (() => Promise<void>) | undefined
+      tabMocks.registerDraftFlushHandler.mockImplementation((handler: () => Promise<void>) => {
+        flush = handler
+        return vi.fn()
+      })
+      renderEditor()
+      await changeEditor('{ invalid')
+
+      await act(async () => { await flush!() })
+
+      expect(tabMocks.saveContentDraft).toHaveBeenCalledWith('test-tab', {
+        content: '{ invalid',
+        baseline: '{\n  "_id": "doc123",\n  "name": "Test User",\n  "age": 25\n}',
+      })
     })
 
     it('saves before allowing a dirty close', async () => {

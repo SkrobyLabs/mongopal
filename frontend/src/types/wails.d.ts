@@ -16,6 +16,7 @@ export interface WailsAppBindings {
   // Recoverable editor drafts. Payloads contain tab data keyed only by saved connection IDs.
   LoadDrafts?(): Promise<string>
   PersistDrafts?(payload: string): Promise<void>
+  CompleteDraftFlush?(): Promise<void>
 
   // Connection methods
   Connect(connectionId: string): Promise<void>

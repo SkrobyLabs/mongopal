@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -123,6 +124,8 @@ type App struct {
 	auth             *auth.Service
 	theme            *theme.ThemeManager
 	ai               *ai.Service
+	draftFlushMu     sync.Mutex
+	draftFlushReady  bool
 }
 
 // NewApp creates a new App instance
@@ -195,6 +198,29 @@ func (a *App) startup(ctx context.Context) {
 // shutdown is called when the app is closing
 func (a *App) shutdown(ctx context.Context) {
 	a.connection.Shutdown(ctx)
+}
+
+// beforeClose keeps the Wails process alive until the frontend has persisted
+// any debounced editor drafts. The completion callback retries the close after
+// PersistDrafts has resolved.
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	a.draftFlushMu.Lock()
+	if a.draftFlushReady {
+		a.draftFlushMu.Unlock()
+		return false
+	}
+	a.draftFlushMu.Unlock()
+	runtime.EventsEmit(ctx, "drafts:flush")
+	return true
+}
+
+// CompleteDraftFlush is called by the frontend only after every active draft
+// flush has settled, allowing the next Wails close attempt to proceed.
+func (a *App) CompleteDraftFlush() {
+	a.draftFlushMu.Lock()
+	a.draftFlushReady = true
+	a.draftFlushMu.Unlock()
+	runtime.Quit(a.state.Ctx)
 }
 
 // LoadDrafts returns recoverable editor content stored in the private config

@@ -50,6 +50,22 @@ describe('ConnectionContext lifecycle reconciliation', () => {
     expect(closeTabs).toHaveBeenCalledWith('a')
   })
 
+  it('keeps the connection active when a dirty tab cancels the close', async () => {
+    const disconnect = vi.fn().mockResolvedValue(undefined)
+    const closeTabs = vi.fn().mockResolvedValue(false)
+    app().Connect = vi.fn().mockResolvedValue(undefined)
+    app().Disconnect = disconnect
+    const { result } = renderHook(() => useConnection(), { wrapper })
+    await waitFor(() => expect(result.current.connections).toHaveLength(3))
+    await act(async () => { await result.current.connect('a') })
+
+    await act(async () => { await result.current.disconnect('a', closeTabs) })
+
+    expect(closeTabs).toHaveBeenCalledWith('a')
+    expect(disconnect).not.toHaveBeenCalled()
+    expect(result.current.activeConnections).toContain('a')
+  })
+
   it('dispatches disconnect-others concurrently and reconciles after partial failure', async () => {
     const b = deferred<void>()
     const c = deferred<void>()

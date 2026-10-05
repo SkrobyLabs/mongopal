@@ -371,7 +371,7 @@ export default function DocumentEditView({
 }: DocumentEditViewProps): ReactElement {
   const { notify } = useNotification()
   const { activeConnections, connectingIds, connect } = useConnection()
-  const { setTabDirty, updateTabDocument, convertViewOnlyToEditable, tabs, draftsLoaded, getContentDraft, saveContentDraft, clearContentDraft, registerCloseHandler } = useTab()
+  const { setTabDirty, updateTabDocument, convertViewOnlyToEditable, tabs, draftsLoaded, getContentDraft, saveContentDraft, clearContentDraft, registerCloseHandler, registerDraftFlushHandler } = useTab()
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null)
   const monacoRef = useRef<typeof Monaco | null>(null)
   const historyDropdownRef = useRef<HTMLDivElement>(null)
@@ -401,6 +401,9 @@ export default function DocumentEditView({
   const [hasRecoveredDraft, setHasRecoveredDraft] = useState<boolean>(false)
   const closeResolverRef = useRef<((mayClose: boolean) => void) | null>(null)
   const draftHydratedRef = useRef<boolean>(false)
+  const recoveredDraftRef = useRef<boolean>(false)
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draftWriteRef = useRef<Promise<void> | null>(null)
 
   // Document loading state (for restored sessions)
   const [loadingDocument, setLoadingDocument] = useState<boolean>(false)
@@ -588,13 +591,14 @@ export default function DocumentEditView({
       setHasChanges(draft.content !== (draft.baseline || ''))
       setHasRecoveredDraft(true)
       baselineSetRef.current = true
+      recoveredDraftRef.current = true
     }
     draftHydratedRef.current = true
   }, [draftsLoaded, getContentDraft, tabId])
 
   // Initialize content from document or empty for insert mode
   useEffect(() => {
-    if (hasRecoveredDraft) return
+    if (recoveredDraftRef.current) return
     if (isInsertMode) {
       const initial = '{\n  \n}'
       setContent(initial)
@@ -618,7 +622,7 @@ export default function DocumentEditView({
         baselineSetRef.current = true
       }
     }
-  }, [effectiveDocument, isInsertMode, hasRecoveredDraft])
+  }, [effectiveDocument, isInsertMode])
 
   // Track changes and update tab dirty state (skip in view mode)
   useEffect(() => {
@@ -631,19 +635,66 @@ export default function DocumentEditView({
     }
   }, [content, originalContent, tabId, setTabDirty, isViewMode])
 
+  const persistDocumentDraft = useCallback(async (draftContent: string, draftBaseline: string): Promise<void> => {
+    if (!tabId) return
+    try {
+      if (draftContent === draftBaseline) {
+        await Promise.resolve(clearContentDraft(tabId))
+        return
+      }
+      await Promise.resolve(saveContentDraft(tabId, { content: draftContent, baseline: draftBaseline }))
+    } catch (error) {
+      notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }, [tabId, saveContentDraft, clearContentDraft, notify])
+
+  const writeDocumentDraft = useCallback((draftContent: string, draftBaseline: string): Promise<void> => {
+    const write = persistDocumentDraft(draftContent, draftBaseline)
+    draftWriteRef.current = write
+    void write.finally(() => {
+      if (draftWriteRef.current === write) draftWriteRef.current = null
+    })
+    return write
+  }, [persistDocumentDraft])
+
   useEffect(() => {
     if (!draftsLoaded || !draftHydratedRef.current || !tabId || isViewMode) return
     const timer = setTimeout(() => {
+      draftSaveTimerRef.current = null
       if (content === originalContent) {
-        void Promise.resolve(clearContentDraft(tabId)).catch((error) => console.error('Failed to clear document draft:', error))
+        void writeDocumentDraft(content, originalContent)
         return
       }
-      void Promise.resolve(saveContentDraft(tabId, { content, baseline: originalContent })).catch((error) => {
-        notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
-      })
+      void writeDocumentDraft(content, originalContent)
     }, 250)
-    return () => clearTimeout(timer)
-  }, [draftsLoaded, tabId, content, originalContent, isViewMode, saveContentDraft, clearContentDraft, notify])
+    draftSaveTimerRef.current = timer
+    return () => {
+      clearTimeout(timer)
+      if (draftSaveTimerRef.current === timer) draftSaveTimerRef.current = null
+    }
+  }, [draftsLoaded, tabId, content, originalContent, isViewMode, writeDocumentDraft])
+
+  const flushPendingDocumentDraft = useCallback(async (): Promise<void> => {
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current)
+      draftSaveTimerRef.current = null
+      await writeDocumentDraft(content, originalContent)
+      return
+    }
+    await draftWriteRef.current
+  }, [content, originalContent, writeDocumentDraft])
+
+  useEffect(() => {
+    if (!draftsLoaded || !draftHydratedRef.current || !tabId || isViewMode) return
+    const flushPendingDraft = (): void => { void flushPendingDocumentDraft() }
+    window.addEventListener('beforeunload', flushPendingDraft)
+    return () => window.removeEventListener('beforeunload', flushPendingDraft)
+  }, [draftsLoaded, tabId, isViewMode, flushPendingDocumentDraft])
+
+  useEffect(() => {
+    if (!draftsLoaded || !draftHydratedRef.current || !tabId || isViewMode) return
+    return registerDraftFlushHandler(flushPendingDocumentDraft)
+  }, [draftsLoaded, tabId, isViewMode, registerDraftFlushHandler, flushPendingDocumentDraft])
 
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor

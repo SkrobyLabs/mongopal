@@ -82,9 +82,9 @@ export interface ConnectionContextValue {
 
   // Connection actions
   connect: (connId: string) => Promise<void>
-  disconnect: (connId: string, onTabsClose?: (connId: string) => void) => Promise<void>
-  disconnectAll: (onAllTabsClose?: () => void) => Promise<void>
-  disconnectOthers: (keepConnId: string, onOtherTabsClose?: (keepConnId: string) => void) => Promise<void>
+  disconnect: (connId: string, onTabsClose?: (connId: string) => Promise<boolean>) => Promise<boolean>
+  disconnectAll: (onAllTabsClose?: () => Promise<boolean>) => Promise<boolean>
+  disconnectOthers: (keepConnId: string, onOtherTabsClose?: (keepConnId: string) => Promise<boolean>) => Promise<boolean>
   deleteConnection: (connId: string) => Promise<boolean>
   duplicateConnection: (connId: string) => Promise<void>
   refreshConnection: (connId: string) => Promise<DatabaseInfo[] | null>
@@ -199,10 +199,11 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
     }
   }, [connections, connectingIds, notify, log])
 
-  const disconnect = useCallback(async (connId: string, onTabsClose?: (connId: string) => void): Promise<void> => {
+  const disconnect = useCallback(async (connId: string, onTabsClose?: (connId: string) => Promise<boolean>): Promise<boolean> => {
     const conn = connections.find(c => c.id === connId)
     const connName = conn?.name || 'Unknown'
     log(`Disconnecting from "${connName}"`, { connectionId: connId })
+    if (onTabsClose && (await onTabsClose(connId)) === false) return false
     try {
       const go = getGo()
       if (go?.Disconnect) {
@@ -221,11 +222,12 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
       setSelectedConnection(prev => prev === connId ? null : prev)
       setSelectedDatabase(prev => selectedConnection === connId ? null : prev)
       setSelectedCollection(prev => selectedConnection === connId ? null : prev)
-      onTabsClose?.(connId)
     }
+    return true
   }, [connections, notify, log, selectedConnection])
 
-  const disconnectAll = useCallback(async (onAllTabsClose?: () => void): Promise<void> => {
+  const disconnectAll = useCallback(async (onAllTabsClose?: () => Promise<boolean>): Promise<boolean> => {
+	if (onAllTabsClose && (await onAllTabsClose()) === false) return false
 	let failure: unknown
     try {
       const go = getGo()
@@ -243,20 +245,20 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
       setSelectedConnection(null)
       setSelectedDatabase(null)
       setSelectedCollection(null)
-      onAllTabsClose?.()
     }
 	if (failure !== undefined) throw failure
+	return true
   }, [notify])
 
-  const disconnectOthers = useCallback(async (keepConnId: string, onOtherTabsClose?: (keepConnId: string) => void): Promise<void> => {
+  const disconnectOthers = useCallback(async (keepConnId: string, onOtherTabsClose?: (keepConnId: string) => Promise<boolean>): Promise<boolean> => {
     const go = getGo()
     const targets = activeConnections.filter(connId => connId !== keepConnId)
+    if (onOtherTabsClose && (await onOtherTabsClose(keepConnId)) === false) return false
     const results = await Promise.allSettled(targets.map(connId => go?.Disconnect ? go.Disconnect(connId) : Promise.resolve()))
     // The backend has already logically detached every requested target, even
     // when one bounded cleanup reports an error.
     try {
       setActiveConnections([keepConnId])
-      onOtherTabsClose?.(keepConnId)
       const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
       if (rejected) {
         throw rejected.reason
@@ -267,6 +269,7 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
       const errorMessage = err instanceof Error ? err.message : String(err)
       notify.error(getErrorSummary(errorMessage))
     }
+    return true
   }, [activeConnections, notify])
 
   const deleteConnection = useCallback(async (connId: string): Promise<boolean> => {

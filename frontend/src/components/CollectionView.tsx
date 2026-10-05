@@ -336,7 +336,7 @@ export default function CollectionView({
 }: CollectionViewProps): ReactNode {
   const { connect } = useConnection()
   const { notify } = useNotification()
-  const { openDocumentTab, openViewDocumentTab, openInsertTab, markTabActivated, draftsLoaded, getContentDraft, saveContentDraft } = useTab()
+  const { openDocumentTab, openViewDocumentTab, openInsertTab, markTabActivated, draftsLoaded, getContentDraft, saveContentDraft, registerDraftFlushHandler } = useTab()
 
   // --- Extracted Hooks ---
 
@@ -350,6 +350,7 @@ export default function CollectionView({
       loaded: draftsLoaded,
       get: getContentDraft,
       save: saveContentDraft,
+      registerFlush: registerDraftFlushHandler,
     },
   })
 
@@ -404,21 +405,21 @@ export default function CollectionView({
   // --- Remaining local state ---
 
   const [viewMode, setViewMode] = useState<ViewMode>('table')
-  const viewDraftHydratedRef = useRef<boolean>(false)
+  const [viewDraftHydrated, setViewDraftHydrated] = useState<boolean>(false)
 
   useEffect(() => {
-    if (!draftsLoaded || viewDraftHydratedRef.current) return
+    if (!draftsLoaded || viewDraftHydrated) return
     const savedView = getContentDraft(tabId)?.viewMode
     if (savedView === 'table' || savedView === 'json' || savedView === 'explain') setViewMode(savedView)
-    viewDraftHydratedRef.current = true
-  }, [draftsLoaded, getContentDraft, tabId])
+    setViewDraftHydrated(true)
+  }, [draftsLoaded, getContentDraft, tabId, viewDraftHydrated])
 
   useEffect(() => {
-    if (!draftsLoaded || !viewDraftHydratedRef.current) return
+    if (!draftsLoaded || !viewDraftHydrated) return
     void Promise.resolve(saveContentDraft(tabId, { viewMode })).catch((error) => {
       notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
     })
-  }, [draftsLoaded, tabId, viewMode, saveContentDraft, notify])
+  }, [draftsLoaded, tabId, viewMode, viewDraftHydrated, saveContentDraft, notify])
 
   // AI query assistant (F077). Settings are read on mount (localStorage-backed,
   // same mechanism other consumers use). The one-shot side panel leaves the workspace interactive.

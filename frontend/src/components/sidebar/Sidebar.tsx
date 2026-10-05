@@ -980,7 +980,7 @@ export default function Sidebar({
 
     setIsDisconnectingAll(true)
     try {
-      await disconnectAll(closeAllTabs)
+      if ((await disconnectAll(closeAllTabs)) === false) return
       setDatabases({})
       setCollectionsMap({})
       setExpandedConnections({})
@@ -1023,8 +1023,8 @@ export default function Sidebar({
           return
         }
         try {
+          if ((await closeTabsForDatabase(connId, dbName)) === false) return
           await dropDatabase(connId, dbName)
-          closeTabsForDatabase(connId, dbName)
           removeFromState?.(dbName)
           setDatabases(prev => ({
             ...prev,
@@ -1062,8 +1062,8 @@ export default function Sidebar({
           return
         }
         try {
+          if ((await closeTabsForCollection(connId, dbName, collName)) === false) return
           await dropCollection(connId, dbName, collName)
-          closeTabsForCollection(connId, dbName, collName)
           removeFromState?.(dbName, collName)
           notify.success(`Collection "${collName}" dropped`)
           setConfirmDialog(null)
@@ -1178,7 +1178,7 @@ export default function Sidebar({
         try {
           for (const item of uniqueItems) {
             if (activeConnections.includes(item.connectionId)) {
-              await disconnect(item.connectionId, closeTabsForConnection)
+              if ((await disconnect(item.connectionId, closeTabsForConnection)) === false) return
             }
             await deleteConnection(item.connectionId)
           }
@@ -1206,8 +1206,8 @@ export default function Sidebar({
         }
         try {
           for (const item of targets) {
+            if ((await closeTabsForDatabase(item.connectionId, item.databaseName!)) === false) return
             await dropDatabase(item.connectionId, item.databaseName!)
-            closeTabsForDatabase(item.connectionId, item.databaseName!)
           }
 
           setDatabases(prev => {
@@ -1249,8 +1249,8 @@ export default function Sidebar({
         }
         try {
           for (const item of targets) {
+            if ((await closeTabsForCollection(item.connectionId, item.databaseName!, item.collectionName!)) === false) return
             await dropCollection(item.connectionId, item.databaseName!, item.collectionName!)
-            closeTabsForCollection(item.connectionId, item.databaseName!, item.collectionName!)
           }
 
           setCollectionsMap(prev => {

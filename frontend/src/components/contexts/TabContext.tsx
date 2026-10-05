@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useConnection } from './ConnectionContext'
+import { EventsOn } from '../../../wailsjs/runtime/runtime'
 
 // =============================================================================
 // Type Definitions
@@ -81,6 +82,7 @@ interface DraftStore {
 }
 
 type CloseHandler = () => Promise<boolean>
+type DraftFlushHandler = () => Promise<void>
 
 /**
  * Context value containing all tab state and operations
@@ -112,14 +114,15 @@ export interface TabContextValue {
   markTabActivated: (tabId: string) => void
   updateTabDocument: (tabId: string, document: unknown) => void
   registerCloseHandler: (tabId: string, handler: CloseHandler) => () => void
+  registerDraftFlushHandler: (handler: DraftFlushHandler) => () => void
 
   // Bulk close operations
-  closeTabsForConnection: (connectionId: string) => void
-  closeTabsForDatabase: (connectionId: string, database: string) => void
-  closeTabsForCollection: (connectionId: string, database: string, collection: string) => void
-  closeTabs: (tabIds: string[]) => void
-  closeAllTabs: () => void
-  keepOnlyConnectionTabs: (connectionId: string) => void
+  closeTabsForConnection: (connectionId: string) => Promise<boolean>
+  closeTabsForDatabase: (connectionId: string, database: string) => Promise<boolean>
+  closeTabsForCollection: (connectionId: string, database: string, collection: string) => Promise<boolean>
+  closeTabs: (tabIds: string[]) => Promise<boolean>
+  closeAllTabs: () => Promise<boolean>
+  keepOnlyConnectionTabs: (connectionId: string) => Promise<boolean>
 
   // Tab navigation
   nextTab: () => void
@@ -186,7 +189,7 @@ function saveSession(session: SessionData): void {
   }
 }
 
-function getDraftBindings(): { LoadDrafts?: () => Promise<string>; PersistDrafts?: (payload: string) => Promise<void> } | undefined {
+function getDraftBindings(): { LoadDrafts?: () => Promise<string>; PersistDrafts?: (payload: string) => Promise<void>; CompleteDraftFlush?: () => Promise<void> } | undefined {
   return window.go?.main?.App
 }
 
@@ -249,6 +252,7 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
   const [draftsLoaded, setDraftsLoaded] = useState<boolean>(false)
   const draftsRef = useRef<DraftStore>(emptyDraftStore())
   const closeHandlersRef = useRef<Map<string, CloseHandler>>(new Map())
+  const draftFlushHandlersRef = useRef<Set<DraftFlushHandler>>(new Set())
 
   useEffect(() => {
     const bindings = getDraftBindings()
@@ -320,6 +324,22 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
     if (!removed) return
     await persistDraftStore({ ...draftsRef.current, active })
   }, [persistDraftStore])
+
+  const registerDraftFlushHandler = useCallback((handler: DraftFlushHandler): (() => void) => {
+    draftFlushHandlersRef.current.add(handler)
+    return () => draftFlushHandlersRef.current.delete(handler)
+  }, [])
+
+  useEffect(() => EventsOn('drafts:flush', () => {
+    void (async () => {
+      await Promise.all([...draftFlushHandlersRef.current].map(handler => handler()))
+      try {
+        await getDraftBindings()?.CompleteDraftFlush?.()
+      } catch (error) {
+        console.error('Failed to complete draft flush:', error)
+      }
+    })()
+  }), [])
 
   // Update session connections when a connection is made
   const trackConnection = useCallback((connId: string): void => {
@@ -658,91 +678,37 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
     })
   }, [])
 
-  // Close tabs for a specific connection (used when disconnecting)
-  const closeTabsForConnection = useCallback((connectionId: string): void => {
-    setTabs(prev => {
-      const filtered = prev.filter(t => t.connectionId !== connectionId)
-      setActiveTab(currentActiveTab => {
-        if (currentActiveTab && !filtered.find(t => t.id === currentActiveTab)) {
-          return filtered.length > 0 ? filtered[filtered.length - 1].id : null
-        }
-        return currentActiveTab
-      })
-      return filtered
-    })
-  }, [])
-
-  // Close tabs for a specific database (used when dropping database)
-  const closeTabsForDatabase = useCallback((connectionId: string, database: string): void => {
-    setTabs(prev => {
-      const filtered = prev.filter(t => !(t.connectionId === connectionId && t.database === database))
-      setActiveTab(currentActiveTab => {
-        if (currentActiveTab && !filtered.find(t => t.id === currentActiveTab)) {
-          return filtered.length > 0 ? filtered[filtered.length - 1].id : null
-        }
-        return currentActiveTab
-      })
-      return filtered
-    })
-  }, [])
-
-  // Close tabs for a specific collection (used when dropping collection)
-  const closeTabsForCollection = useCallback((connectionId: string, database: string, collection: string): void => {
-    setTabs(prev => {
-      const filtered = prev.filter(t => !(t.connectionId === connectionId && t.database === database && t.collection === collection))
-      setActiveTab(currentActiveTab => {
-        if (currentActiveTab && !filtered.find(t => t.id === currentActiveTab)) {
-          return filtered.length > 0 ? filtered[filtered.length - 1].id : null
-        }
-        return currentActiveTab
-      })
-      return filtered
-    })
-  }, [])
-
-  // Close all tabs (used when disconnecting all)
-  const closeAllTabs = useCallback((): void => {
-    const ids = tabs.map(tab => tab.id)
-    if (!ids.some(id => closeHandlersRef.current.has(id))) {
-      ids.forEach(removeTab)
-      return
+  const closeTabs = useCallback(async (ids: string[]): Promise<boolean> => {
+    for (const id of ids) {
+      const handler = closeHandlersRef.current.get(id)
+      if (handler && !(await handler())) return false
+      removeTab(id)
     }
-    void (async () => {
-      for (const id of ids) {
-        const handler = closeHandlersRef.current.get(id)
-        if (handler && !(await handler())) return
-        removeTab(id)
-      }
-    })()
-  }, [tabs, removeTab])
-
-  const closeTabs = useCallback((ids: string[]): void => {
-    if (!ids.some(id => closeHandlersRef.current.has(id))) {
-      ids.forEach(removeTab)
-      return
-    }
-    void (async () => {
-      for (const id of ids) {
-        const handler = closeHandlersRef.current.get(id)
-        if (handler && !(await handler())) return
-        removeTab(id)
-      }
-    })()
+    return true
   }, [removeTab])
 
-  // Keep only tabs for a specific connection (used when disconnecting others)
-  const keepOnlyConnectionTabs = useCallback((connectionId: string): void => {
-    setTabs(prev => {
-      const filtered = prev.filter(t => t.connectionId === connectionId)
-      setActiveTab(currentActiveTab => {
-        if (currentActiveTab && !filtered.find(t => t.id === currentActiveTab)) {
-          return filtered.length > 0 ? filtered[filtered.length - 1].id : null
-        }
-        return currentActiveTab
-      })
-      return filtered
-    })
-  }, [])
+  // Close tabs for a specific connection (used when disconnecting).
+  const closeTabsForConnection = useCallback((connectionId: string): Promise<boolean> => (
+    closeTabs(tabs.filter(tab => tab.connectionId === connectionId).map(tab => tab.id))
+  ), [tabs, closeTabs])
+
+  // Close tabs for a specific database before dropping that database.
+  const closeTabsForDatabase = useCallback((connectionId: string, database: string): Promise<boolean> => (
+    closeTabs(tabs.filter(tab => tab.connectionId === connectionId && tab.database === database).map(tab => tab.id))
+  ), [tabs, closeTabs])
+
+  // Close tabs for a specific collection before dropping that collection.
+  const closeTabsForCollection = useCallback((connectionId: string, database: string, collection: string): Promise<boolean> => (
+    closeTabs(tabs.filter(tab => tab.connectionId === connectionId && tab.database === database && tab.collection === collection).map(tab => tab.id))
+  ), [tabs, closeTabs])
+
+  // Close all tabs (used when disconnecting all).
+  const closeAllTabs = useCallback((): Promise<boolean> => closeTabs(tabs.map(tab => tab.id)), [tabs, closeTabs])
+
+  // Keep only tabs for a specific connection (used when disconnecting others).
+  const keepOnlyConnectionTabs = useCallback((connectionId: string): Promise<boolean> => (
+    closeTabs(tabs.filter(tab => tab.connectionId !== connectionId).map(tab => tab.id))
+  ), [tabs, closeTabs])
 
   // Navigate to next tab
   const nextTab = useCallback((): void => {
@@ -820,6 +786,7 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
     markTabActivated,
     updateTabDocument,
     registerCloseHandler,
+    registerDraftFlushHandler,
 
     // Bulk close operations
     closeTabsForConnection,
@@ -849,7 +816,7 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
   }), [
     tabs, activeTab, currentTab,
     openTab, openNewQueryTab, openDocumentTab, openViewDocumentTab, openInsertTab, openSchemaTab, openIndexTab,
-    closeTab, pinTab, renameTab, reorderTabs, convertInsertToDocumentTab, convertViewOnlyToEditable, registerCloseHandler,
+    closeTab, pinTab, renameTab, reorderTabs, convertInsertToDocumentTab, convertViewOnlyToEditable, registerCloseHandler, registerDraftFlushHandler,
     setTabDirty, markTabActivated, updateTabDocument,
     closeTabsForConnection, closeTabsForDatabase, closeTabsForCollection, closeTabs,
     closeAllTabs, keepOnlyConnectionTabs,
