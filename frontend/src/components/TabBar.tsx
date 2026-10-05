@@ -94,11 +94,14 @@ export default function TabBar(): React.JSX.Element {
     activeTab,
     setActiveTab,
     closeTab,
+    closeTabs,
     openNewQueryTab,
     pinTab,
     renameTab,
     reorderTabs,
     convertViewOnlyToEditable,
+    reopenClosedTab,
+    canReopenClosedTab,
   } = useTab()
 
   const [draggedTab, setDraggedTab] = useState<Tab | null>(null)
@@ -149,6 +152,9 @@ export default function TabBar(): React.JSX.Element {
     return (
       <div className="h-9 bg-surface-secondary border-b border-border flex items-center px-2 titlebar-drag">
         <span className="text-xs text-text-muted">No open tabs</span>
+        {canReopenClosedTab && (
+          <button className="ml-3 text-xs text-primary titlebar-no-drag" onClick={reopenClosedTab}>Reopen Closed Tab</button>
+        )}
       </div>
     )
   }
@@ -387,7 +393,7 @@ export default function TabBar(): React.JSX.Element {
             className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
             onClick={() => {
               // Close all unpinned tabs except the right-clicked one
-              tabs.filter(t => !t.pinned && t.id !== contextMenu.tabId).forEach(t => closeTab(t.id))
+              closeTabs(tabs.filter(t => !t.pinned && t.id !== contextMenu.tabId).map(t => t.id))
               setContextMenu(null)
             }}
           >
@@ -397,7 +403,7 @@ export default function TabBar(): React.JSX.Element {
             className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
             onClick={() => {
               // Close all unpinned tabs
-              tabs.filter(t => !t.pinned).forEach(t => closeTab(t.id))
+              closeTabs(tabs.filter(t => !t.pinned).map(t => t.id))
               setContextMenu(null)
             }}
           >

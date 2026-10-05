@@ -197,6 +197,18 @@ func (a *App) shutdown(ctx context.Context) {
 	a.connection.Shutdown(ctx)
 }
 
+// LoadDrafts returns recoverable editor content stored in the private config
+// directory. It deliberately accepts no connection details.
+func (a *App) LoadDrafts() (string, error) {
+	return a.storage.LoadDrafts()
+}
+
+// PersistDrafts atomically stores recoverable editor content in the private
+// config directory. The frontend owns the versioned JSON schema.
+func (a *App) PersistDrafts(payload string) error {
+	return a.storage.PersistDrafts(payload)
+}
+
 // =============================================================================
 // Connection Methods
 // =============================================================================

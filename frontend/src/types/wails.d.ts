@@ -13,6 +13,10 @@ import type { TestConnectionResult } from '../components/connection-form/Connect
  * Wails App bindings - all methods exposed from the Go backend
  */
 export interface WailsAppBindings {
+  // Recoverable editor drafts. Payloads contain tab data keyed only by saved connection IDs.
+  LoadDrafts?(): Promise<string>
+  PersistDrafts?(payload: string): Promise<void>
+
   // Connection methods
   Connect(connectionId: string): Promise<void>
   Disconnect(connectionId: string): Promise<void>

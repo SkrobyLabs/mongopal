@@ -63,6 +63,12 @@ export interface UseQueryExecutionOptions {
   tabId: string
   /** Whether this tab was restored from session */
   restored?: boolean
+  /** Optional desktop draft storage supplied by the collection tab. */
+  drafts?: {
+    loaded: boolean
+    get: (tabId: string) => { query?: string; sqlQuery?: string; queryMode?: QueryEditorMode } | undefined
+    save: (tabId: string, draft: { query: string; sqlQuery: string; queryMode: QueryEditorMode }) => Promise<void>
+  }
 }
 
 export interface UseQueryExecutionReturn {
@@ -172,7 +178,9 @@ export function useQueryExecution({
   connectionId,
   database,
   collection,
+  tabId,
   restored,
+  drafts: draftStorage,
 }: UseQueryExecutionOptions): UseQueryExecutionReturn {
   const { notify } = useNotification()
   const { getConnectionById, activeConnections, connectingIds } = useConnection()
@@ -203,6 +211,7 @@ export function useQueryExecution({
   // whichever the active mode selects.
   const [queryMode, setQueryMode] = useState<QueryEditorMode>('mongo')
   const [sqlQuery, setSqlQuery] = useState<string>(() => buildDefaultSql(collection))
+  const draftHydratedRef = useRef<boolean>(false)
   const [resultKind, setResultKind] = useState<'find' | 'aggregate' | 'script'>('find')
   const [documents, setDocuments] = useState<MongoDocument[]>([])
   const [loading, setLoading] = useState<boolean>(false)
@@ -321,6 +330,30 @@ export function useQueryExecution({
     setQuery(buildFullQuery(collection, filter))
     autoProjectionAppliedRef.current = 'opted-out'
   }, [query, collection])
+
+  // Hydrate only after the desktop store has loaded. The reset effect below is
+  // allowed to set defaults first, but autosave stays disabled until this has
+  // completed so it cannot overwrite a restored buffer.
+  useEffect(() => {
+    if (!draftStorage?.loaded || draftHydratedRef.current) return
+    const draft = draftStorage.get(tabId)
+    if (draft) {
+      if (typeof draft.query === 'string') setQuery(draft.query)
+      if (typeof draft.sqlQuery === 'string') setSqlQuery(draft.sqlQuery)
+      if (draft.queryMode === 'mongo' || draft.queryMode === 'sql') setQueryMode(draft.queryMode)
+    }
+    draftHydratedRef.current = true
+  }, [draftStorage, tabId])
+
+  useEffect(() => {
+    if (!draftStorage?.loaded || !draftHydratedRef.current) return
+    const timer = setTimeout(() => {
+      void Promise.resolve(draftStorage.save(tabId, { query, sqlQuery, queryMode })).catch((error) => {
+        notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [draftStorage, tabId, query, sqlQuery, queryMode, notify])
 
   // Reset both editor buffers when collection changes (mode is preserved; the
   // active editor shows its mode's fresh default).

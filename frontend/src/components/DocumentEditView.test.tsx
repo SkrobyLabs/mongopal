@@ -163,6 +163,11 @@ vi.mock('./contexts/TabContext', async () => {
       setTabDirty: vi.fn(),
       markTabActivated: vi.fn(),
       updateTabDocument: vi.fn(),
+      draftsLoaded: true,
+      getContentDraft: vi.fn(),
+      saveContentDraft: vi.fn(),
+      clearContentDraft: vi.fn(),
+      registerCloseHandler: vi.fn(() => vi.fn()),
       convertViewOnlyToEditable: mockConvertViewOnlyToEditable,
     }),
   }

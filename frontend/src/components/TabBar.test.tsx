@@ -48,12 +48,20 @@ describe('TabBar', () => {
     closeTabsForConnection: vi.fn(),
     closeTabsForDatabase: vi.fn(),
     closeTabsForCollection: vi.fn(),
+    closeTabs: vi.fn(),
     closeAllTabs: vi.fn(),
     keepOnlyConnectionTabs: vi.fn(),
     nextTab: vi.fn(),
     previousTab: vi.fn(),
     goToTab: vi.fn(),
     closeActiveTab: vi.fn(),
+    registerCloseHandler: vi.fn(() => vi.fn()),
+    draftsLoaded: true,
+    getContentDraft: vi.fn(),
+    saveContentDraft: vi.fn(),
+    clearContentDraft: vi.fn(),
+    reopenClosedTab: vi.fn(),
+    canReopenClosedTab: false,
     sessionConnections: [],
     trackConnection: vi.fn(),
     untrackConnection: vi.fn(),
@@ -447,9 +455,7 @@ describe('TabBar', () => {
       fireEvent.click(screen.getByText('Close Others'))
 
       // Should close tab-2 and tab-3 (unpinned others), but not tab-1 (right-clicked) or tab-4 (pinned)
-      expect(mockCloseTab).toHaveBeenCalledWith('tab-2')
-      expect(mockCloseTab).toHaveBeenCalledWith('tab-3')
-      expect(mockCloseTab).toHaveBeenCalledTimes(2)
+      expect(defaultMockContext.closeTabs).toHaveBeenCalledWith(['tab-2', 'tab-3'])
     })
 
     it('closes all unpinned tabs when Close All is clicked', () => {
@@ -470,10 +476,7 @@ describe('TabBar', () => {
       fireEvent.click(screen.getByText('Close All'))
 
       // Should close all unpinned tabs (tab-1, tab-2, tab-3), but not tab-4 (pinned)
-      expect(mockCloseTab).toHaveBeenCalledWith('tab-1')
-      expect(mockCloseTab).toHaveBeenCalledWith('tab-2')
-      expect(mockCloseTab).toHaveBeenCalledWith('tab-3')
-      expect(mockCloseTab).toHaveBeenCalledTimes(3)
+      expect(defaultMockContext.closeTabs).toHaveBeenCalledWith(['tab-1', 'tab-2', 'tab-3'])
     })
 
     it('does not close pinned tabs when Close All is clicked', () => {

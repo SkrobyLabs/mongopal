@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, type ReactElement, type MouseEvent as ReactMouseEvent } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback, type ReactElement, type MouseEvent as ReactMouseEvent } from 'react'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import type * as Monaco from 'monaco-editor'
 import MonacoDiffEditor from './MonacoDiffEditor'
@@ -371,7 +371,7 @@ export default function DocumentEditView({
 }: DocumentEditViewProps): ReactElement {
   const { notify } = useNotification()
   const { activeConnections, connectingIds, connect } = useConnection()
-  const { setTabDirty, updateTabDocument, convertViewOnlyToEditable, tabs } = useTab()
+  const { setTabDirty, updateTabDocument, convertViewOnlyToEditable, tabs, draftsLoaded, getContentDraft, saveContentDraft, clearContentDraft, registerCloseHandler } = useTab()
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null)
   const monacoRef = useRef<typeof Monaco | null>(null)
   const historyDropdownRef = useRef<HTMLDivElement>(null)
@@ -397,6 +397,10 @@ export default function DocumentEditView({
   const [showRefreshConfirm, setShowRefreshConfirm] = useState<boolean>(false)
   const [pendingIdChangeContent, setPendingIdChangeContent] = useState<string | null>(null)
   const [staleConflict, setStaleConflict] = useState<StaleConflictState | null>(null)
+  const [showClosePrompt, setShowClosePrompt] = useState<boolean>(false)
+  const [hasRecoveredDraft, setHasRecoveredDraft] = useState<boolean>(false)
+  const closeResolverRef = useRef<((mayClose: boolean) => void) | null>(null)
+  const draftHydratedRef = useRef<boolean>(false)
 
   // Document loading state (for restored sessions)
   const [loadingDocument, setLoadingDocument] = useState<boolean>(false)
@@ -572,8 +576,25 @@ export default function DocumentEditView({
   // Use the document from props, or loaded document for restored sessions
   const effectiveDocument = document || loadedDocument
 
+  // Do not let the normal document/default initializer overwrite a recovered
+  // buffer after the desktop draft store has finished loading.
+  useEffect(() => {
+    if (!draftsLoaded || draftHydratedRef.current || !tabId) return
+    const draft = getContentDraft(tabId)
+    if (draft && typeof draft.content === 'string') {
+      setContent(draft.content)
+      setOriginalContent(typeof draft.baseline === 'string' ? draft.baseline : '')
+      setLastKnownDbContent(typeof draft.baseline === 'string' ? draft.baseline : '')
+      setHasChanges(draft.content !== (draft.baseline || ''))
+      setHasRecoveredDraft(true)
+      baselineSetRef.current = true
+    }
+    draftHydratedRef.current = true
+  }, [draftsLoaded, getContentDraft, tabId])
+
   // Initialize content from document or empty for insert mode
   useEffect(() => {
+    if (hasRecoveredDraft) return
     if (isInsertMode) {
       const initial = '{\n  \n}'
       setContent(initial)
@@ -597,7 +618,7 @@ export default function DocumentEditView({
         baselineSetRef.current = true
       }
     }
-  }, [effectiveDocument, isInsertMode])
+  }, [effectiveDocument, isInsertMode, hasRecoveredDraft])
 
   // Track changes and update tab dirty state (skip in view mode)
   useEffect(() => {
@@ -609,6 +630,20 @@ export default function DocumentEditView({
       setTabDirty(tabId, isDirty)
     }
   }, [content, originalContent, tabId, setTabDirty, isViewMode])
+
+  useEffect(() => {
+    if (!draftsLoaded || !draftHydratedRef.current || !tabId || isViewMode) return
+    const timer = setTimeout(() => {
+      if (content === originalContent) {
+        void Promise.resolve(clearContentDraft(tabId)).catch((error) => console.error('Failed to clear document draft:', error))
+        return
+      }
+      void Promise.resolve(saveContentDraft(tabId, { content, baseline: originalContent })).catch((error) => {
+        notify.error(`Draft recovery is unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [draftsLoaded, tabId, content, originalContent, isViewMode, saveContentDraft, clearContentDraft, notify])
 
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
@@ -743,7 +778,7 @@ export default function DocumentEditView({
     return performUpdateSave(contentToSave)
   }
 
-  const handleSave = async (): Promise<void> => {
+  const handleSave = async (): Promise<boolean> => {
     const currentContent = editorRef.current?.getValue() || content
     let parsedDoc: Record<string, unknown>
 
@@ -752,28 +787,61 @@ export default function DocumentEditView({
       parsedDoc = JSON.parse(contentToSave) as Record<string, unknown>
       if (!isInsertMode && originalContent && getDocumentIdChange(originalContent, parsedDoc)) {
         setPendingIdChangeContent(currentContent)
-        return
+        return false
       }
 
-      await saveWithConflictCheck(contentToSave)
+      const saved = await saveWithConflictCheck(contentToSave)
+      if (saved && tabId) await clearContentDraft(tabId)
+      return saved
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err)
       notify.error(`Invalid JSON: ${errorMsg}`)
-      return
+      return false
     }
   }
 
-  const handleInsert = async (): Promise<void> => {
+  const handleInsert = async (): Promise<boolean> => {
     const currentContent = editorRef.current?.getValue() || content
 
     try {
       const contentToInsert = normalizeDocumentForBackend(currentContent)
-      await performInsert(contentToInsert)
+      const inserted = await performInsert(contentToInsert)
+      if (inserted && tabId) await clearContentDraft(tabId)
+      return inserted
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err)
       notify.error(`Invalid JSON: ${errorMsg}`)
-      return
+      return false
     }
+  }
+
+  const requestClose = useCallback(async (): Promise<boolean> => {
+    if (!hasChanges) return true
+    return new Promise((resolve) => {
+      closeResolverRef.current = resolve
+      setShowClosePrompt(true)
+    })
+  }, [hasChanges])
+
+  useEffect(() => {
+    if (!tabId || isViewMode) return
+    return registerCloseHandler(tabId, requestClose)
+  }, [tabId, isViewMode, registerCloseHandler, requestClose])
+
+  const resolveClosePrompt = (mayClose: boolean): void => {
+    setShowClosePrompt(false)
+    closeResolverRef.current?.(mayClose)
+    closeResolverRef.current = null
+  }
+
+  const saveAndClose = async (): Promise<void> => {
+    const succeeded = isInsertMode ? await handleInsert() : await handleSave()
+    if (succeeded) resolveClosePrompt(true)
+  }
+
+  const discardAndClose = async (): Promise<void> => {
+    if (tabId) await clearContentDraft(tabId)
+    resolveClosePrompt(true)
   }
 
   const cancelIdChangeSave = (): void => {
@@ -1161,7 +1229,7 @@ export default function DocumentEditView({
             <div className="spinner" />
             <span>Loading document...</span>
           </div>
-        ) : !isInsertMode && !effectiveDocument ? (
+        ) : !isInsertMode && !effectiveDocument && !hasRecoveredDraft ? (
           // Connected but document not loaded yet (restored session or connection was restored externally)
           <div className="h-full flex flex-col items-center justify-center text-text-muted gap-4">
             <svg className="w-12 h-12 text-text-dim" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1219,6 +1287,26 @@ export default function DocumentEditView({
         }}
         onCancel={() => setShowRefreshConfirm(false)}
       />
+
+      {showClosePrompt && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60]">
+          <div className="bg-surface-secondary text-text border border-border rounded-lg w-[400px] shadow-xl">
+            <div className="px-4 py-3 border-b border-border">
+              <h2 className="text-lg font-medium text-text">Save changes before closing?</h2>
+            </div>
+            <p className="px-4 py-4 text-sm text-text-secondary">
+              This tab has unsaved changes. Saving will use the same validation and conflict checks as the editor.
+            </p>
+            <div className="px-4 py-3 border-t border-border flex justify-end gap-2">
+              <button className="btn btn-ghost" onClick={() => resolveClosePrompt(false)}>Cancel</button>
+              <button className="btn btn-danger" onClick={() => { void discardAndClose() }}>Discard</button>
+              <button className="btn btn-primary" onClick={() => { void saveAndClose() }} disabled={saving || inserting}>
+                {saving || inserting ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={pendingIdChangeContent !== null}
