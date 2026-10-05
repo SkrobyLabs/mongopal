@@ -219,6 +219,43 @@ describe('Sidebar Search', () => {
     expect(mockConnect).not.toHaveBeenCalledWith('conn2')
   })
 
+  it('keeps discovering collections when databases load during an active search', async () => {
+    let resolveDatabases!: (databases: MockDatabase[]) => void
+    let resolveCollections!: (collections: MockCollection[]) => void
+    const app = window.go?.main?.App
+    if (!app) throw new Error('Wails app bindings are unavailable')
+    Object.assign(app, { ListDatabases: undefined })
+    app.ListCollections = vi.fn(() => new Promise<MockCollection[]>(resolve => {
+      resolveCollections = resolve
+    }))
+
+    const { container } = render(<Sidebar {...defaultProps} />)
+    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+
+    app.ListDatabases = vi.fn(() => new Promise<MockDatabase[]>(resolve => {
+      resolveDatabases = resolve
+    }))
+    fireEvent.change(searchInput, { target: { value: 'users' } })
+
+    expect(window.go?.main?.App?.ListDatabases).toHaveBeenCalledWith('conn1')
+
+    await act(async () => {
+      resolveDatabases([{ name: 'myapp_production' }])
+    })
+
+    await waitFor(() => {
+      expect(window.go?.main?.App?.ListCollections).toHaveBeenCalledWith('conn1', 'myapp_production')
+    })
+
+    await act(async () => {
+      resolveCollections([{ name: 'users', count: 1000 }])
+    })
+
+    await waitFor(() => {
+      expect(findTreeItemWithText(container, 'users')).toBe(true)
+    })
+  })
+
   it('alt-click multi-selects connections and deselects selected connections', () => {
     const { container } = render(<Sidebar {...defaultProps} />)
     const production = getTreeItemWithText(container, 'Production Server')

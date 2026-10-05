@@ -127,8 +127,17 @@ export default function Sidebar({
   const selectedItemIds = useMemo(() => new Set(selectedItems.map(item => item.id)), [selectedItems])
   const metadataCacheRef = useRef({ databases, collectionsMap })
   const metadataRequestsRef = useRef(new Set<string>())
+  const metadataRequestGenerationsRef = useRef(new Map<string, number>())
   const activeConnectionIdsRef = useRef(new Set(activeConnections))
   const searchGenerationRef = useRef(0)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     metadataCacheRef.current = { databases, collectionsMap }
@@ -190,23 +199,34 @@ export default function Sidebar({
     }
 
     const generation = ++searchGenerationRef.current
-    let cancelled = false
     setSearchMetadataErrors([])
 
-    const startRequest = (key: string, request: () => Promise<void>): void => {
-      if (metadataRequestsRef.current.has(key)) return
+    const isCurrentRequest = (key: string, connId: string): boolean =>
+      isMountedRef.current &&
+      metadataRequestGenerationsRef.current.get(key) === searchGenerationRef.current &&
+      activeConnectionIdsRef.current.has(connId)
+
+    const startRequest = (key: string, connId: string, request: () => Promise<void>): void => {
+      if (metadataRequestsRef.current.has(key)) {
+        if (metadataRequestGenerationsRef.current.has(key)) {
+          metadataRequestGenerationsRef.current.set(key, generation)
+        }
+        return
+      }
       metadataRequestsRef.current.add(key)
+      metadataRequestGenerationsRef.current.set(key, generation)
       setSearchMetadataLoading(previous => previous + 1)
       void request().catch(() => {
-        if (!cancelled && searchGenerationRef.current === generation) {
+        if (isCurrentRequest(key, connId)) {
           const target = key.replace(/^databases:/, '').replace(/^collections:/, '').replace(':', '/')
           setSearchMetadataErrors(previous => previous.includes(target) ? previous : [...previous, target])
         }
       }).finally(() => {
         metadataRequestsRef.current.delete(key)
-        if (!cancelled && searchGenerationRef.current === generation) {
+        if (isCurrentRequest(key, connId)) {
           setSearchMetadataLoading(previous => Math.max(0, previous - 1))
         }
+        metadataRequestGenerationsRef.current.delete(key)
       })
     }
 
@@ -214,9 +234,9 @@ export default function Sidebar({
       const cacheKey = `${connId}:${dbName}`
       const listCollections = go?.ListCollections
       if (metadataCacheRef.current.collectionsMap[cacheKey] || !listCollections) return
-      startRequest(`collections:${cacheKey}`, async () => {
+      startRequest(`collections:${cacheKey}`, connId, async () => {
         const loadedCollections = await listCollections(connId, dbName)
-        if (!cancelled && searchGenerationRef.current === generation && activeConnectionIdsRef.current.has(connId)) {
+        if (isCurrentRequest(`collections:${cacheKey}`, connId)) {
           setCollectionsMap(previous => ({ ...previous, [cacheKey]: loadedCollections }))
         }
       })
@@ -230,18 +250,14 @@ export default function Sidebar({
       }
       const listDatabases = go?.ListDatabases
       if (!listDatabases) return
-      startRequest(`databases:${connId}`, async () => {
+      startRequest(`databases:${connId}`, connId, async () => {
         const loadedDatabases = await listDatabases(connId)
-        if (!cancelled && searchGenerationRef.current === generation && activeConnectionIdsRef.current.has(connId)) {
+        if (isCurrentRequest(`databases:${connId}`, connId)) {
           setDatabases(previous => ({ ...previous, [connId]: loadedDatabases }))
           loadedDatabases.forEach(database => loadCollections(connId, database.name))
         }
       })
     })
-
-    return () => {
-      cancelled = true
-    }
   }, [searchQuery, activeConnections, databases])
 
 
