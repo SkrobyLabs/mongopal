@@ -127,6 +127,7 @@ export default function ImportDialog({
   const [showBsonDropConfirm, setShowBsonDropConfirm] = useState(false)
   const [fileLoading, setFileLoading] = useState(false)
   const importIdRef = useRef<string | null>(null)
+  const preserveOnReopenRef = useRef(false)
 
   // BSON tree selection state (db → selected collections)
   const [bsonSelection, setBsonSelection] = useState<Map<string, Set<string>>>(new Map())
@@ -134,46 +135,54 @@ export default function ImportDialog({
 
   // Reset state when dialog opens
   useEffect(() => {
-    if (open) {
-      setStep('select')
-      setFilePath('')
-      setFileFormat(null)
-      setJsonPreview(null)
-      setCsvPreview(null)
-      setCsvDelimiter('')
-      setCsvHasHeaders(true)
-      setCsvTypeInference(true)
-      setTargetDb(initialDbName || '')
-      setTargetColl('')
-      setMode('skip')
-      setProgress(null)
-      setPaused(false)
-      setDryRunResult(null)
-      setResult(null)
-      setErrorInfo(null)
-      setBsonDrop(false)
-      setBsonInputPath('')
-      setBsonDirEntries([])
-      setBsonSelectedFiles(new Set())
-      setArchivePreview(null)
-      setArchivePreviewLoading(false)
-      setDirArchivePreviews({})
-      setFileLoading(false)
-      setShowBsonDropConfirm(false)
-      setBsonSelection(new Map())
-      setBsonExpanded(new Set())
-
-      // Check BSON availability
-      const check = async (): Promise<void> => {
-        try {
-          const result = await getGo()?.CheckToolAvailability?.()
-          setBsonAvailable(result?.mongorestore ?? false)
-        } catch {
-          setBsonAvailable(false)
-        }
-      }
-      check()
+    if (!open) {
+      preserveOnReopenRef.current = step === 'importing' || step === 'done' || step === 'error'
+      return
     }
+
+    if (preserveOnReopenRef.current) {
+      preserveOnReopenRef.current = false
+      return
+    }
+
+    setStep('select')
+    setFilePath('')
+    setFileFormat(null)
+    setJsonPreview(null)
+    setCsvPreview(null)
+    setCsvDelimiter('')
+    setCsvHasHeaders(true)
+    setCsvTypeInference(true)
+    setTargetDb(initialDbName || '')
+    setTargetColl('')
+    setMode('skip')
+    setProgress(null)
+    setPaused(false)
+    setDryRunResult(null)
+    setResult(null)
+    setErrorInfo(null)
+    setBsonDrop(false)
+    setBsonInputPath('')
+    setBsonDirEntries([])
+    setBsonSelectedFiles(new Set())
+    setArchivePreview(null)
+    setArchivePreviewLoading(false)
+    setDirArchivePreviews({})
+    setFileLoading(false)
+    setShowBsonDropConfirm(false)
+    setBsonSelection(new Map())
+    setBsonExpanded(new Set())
+
+    // Check BSON availability
+    const check = async (): Promise<void> => {
+      try {
+        const result = await getGo()?.CheckToolAvailability?.()
+        setBsonAvailable(result?.mongorestore ?? false)
+      } catch {
+        setBsonAvailable(false)
+      }
+    }
+    check()
   }, [open, initialDbName])
 
   // Load databases list

@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
+import ExportManager from './ExportManager'
 import ImportDialog from './ImportDialog'
 
 // Event handlers storage
@@ -188,6 +190,26 @@ const renderDialog = (props: RenderProps = {}) => {
     ),
     onClose: defaultProps.onClose,
   }
+}
+
+const ImportTransferHarness = (): React.ReactElement => {
+  const [open, setOpen] = useState(true)
+
+  return (
+    <NotificationProvider>
+      <ExportQueueProvider>
+        <ImportDialog
+          open={open}
+          connectionId="conn1"
+          connectionName="Test Connection"
+          onClose={() => setOpen(false)}
+          onHide={() => setOpen(false)}
+          onShow={() => setOpen(true)}
+        />
+        <ExportManager />
+      </ExportQueueProvider>
+    </NotificationProvider>
+  )
 }
 
 describe('ImportDialog', () => {
@@ -471,6 +493,62 @@ describe('ImportDialog', () => {
 
       // Should be back on select step
       expect(screen.getByText('Choose File...')).toBeInTheDocument()
+    })
+  })
+
+  describe('retained transfer details', () => {
+    it('keeps BSON progress and partial results when reopened from Transfers', async () => {
+      let resolveImport: (result: ReturnType<typeof makeImportResult>) => void = () => undefined
+      mockGetImportFilePath.mockResolvedValue('/tmp/dump.archive')
+      mockDetectFileFormat.mockResolvedValue('archive')
+      mockPreviewArchive.mockResolvedValue(makeArchivePreview())
+      mockImportWithMongorestore.mockImplementationOnce(() => new Promise(resolve => {
+        resolveImport = resolve
+      }))
+
+      render(<ImportTransferHarness />)
+
+      await waitFor(() => expect(screen.getByText('Select Folder...')).toBeInTheDocument())
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('Choose File...'))
+      })
+      await waitFor(() => expect(screen.getByText('Next')).toBeInTheDocument())
+
+      fireEvent.click(screen.getByText('Next'))
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+      await waitFor(() => expect(screen.getByText('Hide')).toBeInTheDocument())
+
+      fireEvent.click(screen.getByText('Hide'))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      await act(async () => {
+        emitEvent('import:progress', { current: 25, total: 100, collection: 'users', phase: 'importing' })
+      })
+
+      fireEvent.click(screen.getByTitle('Transfer manager'))
+      expect(screen.getByTitle('mongorestore (Test Connection)')).toBeInTheDocument()
+      expect(screen.getByText('25 docs')).toBeInTheDocument()
+      expect(screen.getAllByText('25%')).toHaveLength(2)
+
+      fireEvent.click(screen.getByTitle('mongorestore (Test Connection)'))
+      await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
+      expect(screen.getAllByText('25%')).toHaveLength(2)
+
+      await act(async () => {
+        resolveImport(makeImportResult({ documentsInserted: 25, documentsFailed: 3, errors: ['invalid document'] }))
+      })
+      await waitFor(() => expect(screen.getByText('Import Completed with Errors')).toBeInTheDocument())
+      expect(screen.getByText('25')).toBeInTheDocument()
+      expect(screen.getByText('3')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByText('Done'))
+      fireEvent.click(screen.getByTitle('Transfer manager'))
+      fireEvent.click(screen.getByText('mongorestore (Test Connection)'))
+
+      await waitFor(() => expect(screen.getByText('Import Completed with Errors')).toBeInTheDocument())
+      expect(screen.getByText('25')).toBeInTheDocument()
+      expect(screen.getByText('3')).toBeInTheDocument()
     })
   })
 
