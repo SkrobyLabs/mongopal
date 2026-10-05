@@ -108,6 +108,7 @@ interface RenderProps {
   connectionName?: string
   databaseName?: string
   initialFilePath?: string
+  open?: boolean
   onClose?: Mock
   onHide?: Mock
   onShow?: Mock
@@ -895,6 +896,14 @@ describe('UnifiedImportModal', () => {
 
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(onClose).toHaveBeenCalled()
+    })
+
+    it('ignores Escape while hidden', () => {
+      const onClose = vi.fn()
+      renderModal({ open: false, onClose })
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).not.toHaveBeenCalled()
     })
 
     it('should cancel import on Escape during importing', async () => {

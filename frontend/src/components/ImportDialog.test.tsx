@@ -224,6 +224,12 @@ describe('ImportDialog', () => {
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(onClose).toHaveBeenCalled()
     })
+
+    it('ignores Escape while hidden', () => {
+      const { onClose } = renderDialog({ open: false })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 
   describe('JSON import flow', () => {

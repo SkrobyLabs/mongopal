@@ -126,6 +126,7 @@ export interface UnifiedImportModalProps {
   connectionName: string
   databaseName?: string      // absent = connection scope
   initialFilePath?: string   // pre-selected from ImportDialog ZIP detection
+  open?: boolean
   onClose: () => void
   onHide?: () => void
   onShow?: () => void
@@ -137,6 +138,11 @@ const getGo = (): GoApp | undefined =>
 
 function formatNumber(num: number | undefined): string {
   return num?.toLocaleString() || '0'
+}
+
+function getImportOutcome(result: CollectionsImportResult): 'success' | 'partial' | 'cancelled' {
+  if (result.cancelled) return 'cancelled'
+  return result.errors.length > 0 ? 'partial' : 'success'
 }
 
 function formatResultForClipboard(result: CollectionsImportResult, connectionName: string, databaseName?: string): string {
@@ -171,6 +177,7 @@ export default function UnifiedImportModal({
   connectionName,
   databaseName,
   initialFilePath,
+  open = true,
   onClose,
   onHide,
   onShow,
@@ -178,7 +185,7 @@ export default function UnifiedImportModal({
 }: UnifiedImportModalProps): React.ReactElement {
   const isConnectionScope = !databaseName
   const { notify } = useNotification()
-  const { trackImport, updateTrackedImport, completeTrackedImport, removeTrackedImport } = useExportQueue()
+  const { trackImport, updateTrackedImport, completeTrackedImport } = useExportQueue()
   const { recordProgress, getETA, reset: resetETA } = useProgressETA()
 
   const [step, setStep] = useState<ModalStep>('select')
@@ -244,10 +251,9 @@ export default function UnifiedImportModal({
       setProgress(null)
       setResult(data)
       if (importId.current) {
-        completeTrackedImport(importId.current)
+        completeTrackedImport(importId.current, getImportOutcome(data))
         importId.current = null
       }
-      onShow?.()
     })
     const unsubCancelled = EventsOn('import:cancelled', (data: CollectionsImportResult) => {
       setStep('done')
@@ -256,17 +262,19 @@ export default function UnifiedImportModal({
       setResult({ ...data, cancelled: true })
       notify.info('Import cancelled')
       if (importId.current) {
-        removeTrackedImport(importId.current)
+        completeTrackedImport(importId.current, 'cancelled')
         importId.current = null
       }
-      onShow?.()
     })
     const unsubError = EventsOn('import:error', (data: ImportErrorEventData) => {
       setStep('error')
       setProgress(null)
       setPaused(false)
       setErrorInfo(data)
-      onShow?.()
+      if (importId.current) {
+        completeTrackedImport(importId.current, data.partialResult.documentsInserted > 0 ? 'partial' : 'failed')
+        importId.current = null
+      }
     })
     const unsubPaused = EventsOn('import:paused', () => {
       setPaused(true)
@@ -299,10 +307,11 @@ export default function UnifiedImportModal({
       if (unsubDryRunProgress) unsubDryRunProgress()
       if (unsubDryRunComplete) unsubDryRunComplete()
     }
-  }, [connectionName, updateTrackedImport, completeTrackedImport, removeTrackedImport, recordProgress, notify])
+  }, [connectionName, updateTrackedImport, completeTrackedImport, recordProgress, notify])
 
   // Handle Escape key
   useEffect(() => {
+    if (!open) return
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         if (showOverrideConfirm) return
@@ -319,7 +328,7 @@ export default function UnifiedImportModal({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [step, showOverrideConfirm, onClose])
+  }, [open, step, showOverrideConfirm, onClose])
 
   // Auto-preview when opened with a pre-selected file path
   useEffect(() => {
@@ -594,21 +603,24 @@ export default function UnifiedImportModal({
       }
     } catch (err) {
       const errMsg = (err as Error)?.message || String(err)
-      if (errMsg.toLowerCase().includes('cancel')) return
-      console.error('Import failed:', err)
-      notify.error(getErrorSummary(errMsg))
-      setStep('error')
-      setErrorInfo({
-        error: errMsg,
-        partialResult: { databases: [], documentsInserted: 0, documentsSkipped: 0, errors: [] },
-        failedDatabase: isConnectionScope ? '' : databaseName!,
-        failedCollection: '',
-        remainingDatabases: isConnectionScope ? [...selection.keys()] : undefined,
-      })
-      if (importId.current) {
-        removeTrackedImport(importId.current)
-        importId.current = null
+      if (errMsg.toLowerCase().includes('cancel')) {
+        setResult({ databases: [], documentsInserted: 0, documentsSkipped: 0, errors: [], cancelled: true })
+        setStep('done')
+        if (importId.current) completeTrackedImport(importId.current, 'cancelled')
+      } else {
+        console.error('Import failed:', err)
+        notify.error(getErrorSummary(errMsg))
+        setStep('error')
+        setErrorInfo({
+          error: errMsg,
+          partialResult: { databases: [], documentsInserted: 0, documentsSkipped: 0, errors: [] },
+          failedDatabase: isConnectionScope ? '' : databaseName!,
+          failedCollection: '',
+          remainingDatabases: isConnectionScope ? [...selection.keys()] : undefined,
+        })
+        if (importId.current) completeTrackedImport(importId.current, 'failed')
       }
+      importId.current = null
     }
   }
 
@@ -628,7 +640,8 @@ export default function UnifiedImportModal({
     if (result || (errorInfo?.partialResult?.documentsInserted && errorInfo.partialResult.documentsInserted > 0)) {
       onComplete?.()
     }
-    onClose()
+    const close = onHide ?? onClose
+    close()
   }
 
   const handleRetryFailed = async (): Promise<void> => {

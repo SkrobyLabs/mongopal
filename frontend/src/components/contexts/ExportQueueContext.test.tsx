@@ -117,6 +117,33 @@ describe('ExportQueueContext', () => {
     })
   })
 
+  describe('tracked imports', () => {
+    it('retains terminal import details and reopen action in history', () => {
+      let contextRef: ExportQueueContextValue | undefined
+      const reopen = vi.fn()
+      renderWithProviders(<TestConsumer onMount={ctx => { contextRef = ctx }} />)
+
+      let importId = ''
+      act(() => {
+        importId = contextRef!.trackImport('conn1', 'testdb', ['users'], 'users (JSON)', reopen)
+        contextRef!.updateTrackedImport(importId, { processedDocs: 25, totalDocs: 100, progress: 25 })
+        contextRef!.completeTrackedImport(importId, 'partial')
+      })
+
+      expect(contextRef!.imports).toHaveLength(0)
+      expect(contextRef!.completedExports).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: importId,
+          direction: 'import',
+          outcome: 'partial',
+          processedDocs: 25,
+          totalDocs: 100,
+          modalOpener: reopen,
+        }),
+      ]))
+    })
+  })
+
   describe('ZIP export progress calculation', () => {
     it('should calculate progress based on processedDocs/totalDocs', () => {
       let contextRef: ExportQueueContextValue | undefined

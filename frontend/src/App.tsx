@@ -627,6 +627,7 @@ function App(): JSX.Element {
             connectionName={zipImportModal.connectionName}
             databaseName={zipImportModal.databaseName}
             initialFilePath={zipImportModal.filePath}
+            open={zipImportModal.visible}
             onClose={() => setZipImportModal(null)}
             onHide={() => setZipImportModal(prev => prev ? { ...prev, visible: false } : null)}
             onShow={() => setZipImportModal(prev => prev ? { ...prev, visible: true } : null)}
@@ -648,6 +649,7 @@ function App(): JSX.Element {
           databaseName={unifiedImportModal.databaseName}
           onClose={() => setUnifiedImportModal(null)}
           onHide={() => setUnifiedImportModal(prev => prev ? { ...prev, visible: false } : null)}
+          onShow={() => setUnifiedImportModal(prev => prev ? { ...prev, visible: true } : null)}
           onComplete={() => {
             if (go?.ListDatabases) {
               go.ListDatabases(unifiedImportModal.connectionId).catch(console.error)

@@ -52,6 +52,7 @@ export interface ImportDialogProps {
   databaseName?: string // If provided, import to specific database
   onClose: () => void
   onHide?: () => void
+  onShow?: () => void
   onComplete?: () => void
   /** Called when a ZIP file is detected — delegate to existing ZIP import modal */
   onZipDetected?: (filePath: string) => void
@@ -69,6 +70,12 @@ function formatNumber(n: number): string {
   return n.toLocaleString()
 }
 
+function getImportOutcome(result: ImportResult): 'success' | 'partial' | 'cancelled' {
+  if (result.cancelled) return 'cancelled'
+  if (result.errors.length > 0 || (result.documentsFailed || 0) > 0 || (result.documentsParseError || 0) > 0) return 'partial'
+  return 'success'
+}
+
 export default function ImportDialog({
   open,
   connectionId,
@@ -76,6 +83,7 @@ export default function ImportDialog({
   databaseName: initialDbName,
   onClose,
   onHide,
+  onShow,
   onComplete,
   onZipDetected,
 }: ImportDialogProps): React.JSX.Element | null {
@@ -205,7 +213,6 @@ export default function ImportDialog({
 
   // Listen for import progress events
   useEffect(() => {
-    if (!open) return
     const unsub = EventsOn('import:progress', (data: ProgressData) => {
       setProgress(data)
       if (importIdRef.current) {
@@ -347,7 +354,7 @@ export default function ImportDialog({
 
     const formatLabel = fileFormat === 'csv' ? 'CSV' : 'JSON'
     const label = `${targetColl} (${formatLabel})`
-    const importId = trackImport(connectionId, targetDb, [targetColl], label)
+    const importId = trackImport(connectionId, targetDb, [targetColl], label, onShow)
     importIdRef.current = importId
 
     try {
@@ -369,7 +376,7 @@ export default function ImportDialog({
       if (result) {
         setResult(result)
         setStep('done')
-        completeTrackedImport(importId)
+        completeTrackedImport(importId, getImportOutcome(result))
         onComplete?.()
       }
     } catch (err) {
@@ -381,9 +388,9 @@ export default function ImportDialog({
         setErrorInfo({ error: errMsg })
         setStep('error')
       }
-      completeTrackedImport(importId)
+      completeTrackedImport(importId, errMsg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed')
     }
-  }, [connectionId, targetDb, targetColl, filePath, mode, fileFormat, csvDelimiter, csvHasHeaders, csvTypeInference, trackImport, completeTrackedImport, onComplete])
+  }, [connectionId, targetDb, targetColl, filePath, mode, fileFormat, csvDelimiter, csvHasHeaders, csvTypeInference, trackImport, completeTrackedImport, onShow, onComplete])
 
   // --- BSON tree helpers ---
 
@@ -520,7 +527,7 @@ export default function ImportDialog({
     setPaused(false)
 
     const label = `mongorestore (${connectionName})`
-    const importId = trackImport(connectionId, '', null, label)
+    const importId = trackImport(connectionId, '', null, label, onShow)
     importIdRef.current = importId
 
     // Compute nsInclude from selection (only if partial selection)
@@ -547,7 +554,7 @@ export default function ImportDialog({
       if (result) {
         setResult(result)
         setStep('done')
-        completeTrackedImport(importId)
+        completeTrackedImport(importId, getImportOutcome(result))
         onComplete?.()
       }
     } catch (err) {
@@ -559,9 +566,9 @@ export default function ImportDialog({
         setErrorInfo({ error: errMsg })
         setStep('error')
       }
-      completeTrackedImport(importId)
+      completeTrackedImport(importId, errMsg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed')
     }
-  }, [connectionId, connectionName, bsonInputPath, bsonDrop, bsonSelectedFiles, bsonSelection, getCombinedBsonTree, trackImport, completeTrackedImport, onComplete])
+  }, [connectionId, connectionName, bsonInputPath, bsonDrop, bsonSelectedFiles, bsonSelection, getCombinedBsonTree, trackImport, completeTrackedImport, onShow, onComplete])
 
   const togglePause = useCallback((): void => {
     if (paused) {
@@ -1315,11 +1322,11 @@ export default function ImportDialog({
             </>
           )}
           {step === 'done' && (
-            <button className="btn btn-primary" onClick={onClose}>Done</button>
+            <button className="btn btn-primary" onClick={onHide ?? onClose}>Done</button>
           )}
           {step === 'error' && (
             <>
-              <button className="btn btn-ghost" onClick={onClose}>Close</button>
+              <button className="btn btn-ghost" onClick={onHide ?? onClose}>Close</button>
               <button className="btn btn-primary" onClick={() => setStep(bsonInputPath ? 'bsonConfigure' : 'configure')}>Retry</button>
             </>
           )}

@@ -131,6 +131,24 @@ function formatTimeAgo(timestamp: number): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
+function getImportOutcomeLabel(outcome: CompletedExport['outcome']): string {
+  switch (outcome) {
+    case 'partial': return 'Partially completed'
+    case 'failed': return 'Failed'
+    case 'cancelled': return 'Cancelled'
+    default: return 'Completed'
+  }
+}
+
+function getImportOutcomeColor(outcome: CompletedExport['outcome']): string {
+  switch (outcome) {
+    case 'partial': return 'text-yellow-400'
+    case 'failed': return 'text-error'
+    case 'cancelled': return 'text-text-muted'
+    default: return 'text-success'
+  }
+}
+
 export default function ExportManager(): React.ReactElement {
   const { allTransfers, imports, completedExports, getLeadingExport, cancelExport, cancelAllExports, clearHistory, activeCount, queuedCount } = useExportQueue()
   const [open, setOpen] = useState<boolean>(false)
@@ -196,6 +214,13 @@ export default function ExportManager(): React.ReactElement {
   }
 
   const handleRowClick = (entry: TransferEntry): void => {
+    if (entry.modalOpener) {
+      entry.modalOpener()
+      setOpen(false)
+    }
+  }
+
+  const handleCompletedRowClick = (entry: CompletedExport): void => {
     if (entry.modalOpener) {
       entry.modalOpener()
       setOpen(false)
@@ -387,18 +412,21 @@ export default function ExportManager(): React.ReactElement {
             {completedExports.map((exp: CompletedExport) => (
               <div
                 key={exp.id}
-                className="px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-surface/30"
+                className={`px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-surface/30 ${exp.modalOpener ? 'cursor-pointer' : ''}`}
+                onClick={exp.modalOpener ? () => handleCompletedRowClick(exp) : undefined}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-success"><CheckIcon className="w-3 h-3" /></span>
+                      <span className={exp.direction === 'import' ? getImportOutcomeColor(exp.outcome) : 'text-success'}><CheckIcon className="w-3 h-3" /></span>
                       <span className="text-sm text-text-light truncate" title={exp.filePath || exp.label}>
                         {exp.direction === 'import' ? exp.label : (exp.filePath?.split('/').pop() || exp.label)}
                       </span>
                     </div>
                     <div className="text-xs text-text-dim truncate mt-0.5">
-                      {exp.direction === 'import' ? 'Import' : 'Export'} - {exp.database}.{exp.collection} - {formatTimeAgo(exp.completedAt)}
+                      {exp.direction === 'import'
+                        ? `${getImportOutcomeLabel(exp.outcome)} import${exp.processedDocs ? ` - ${exp.processedDocs.toLocaleString()} docs` : ''} - ${formatTimeAgo(exp.completedAt)}`
+                        : `Export - ${exp.database}.${exp.collection} - ${formatTimeAgo(exp.completedAt)}`}
                     </div>
                   </div>
                   {exp.direction === 'export' && exp.filePath && (

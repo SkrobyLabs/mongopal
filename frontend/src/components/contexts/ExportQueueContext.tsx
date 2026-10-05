@@ -29,7 +29,8 @@ export type ExportType = 'csv' | 'json' | 'zip' | 'bson'
 export type TransferDirection = 'export' | 'import'
 
 // Import phase types
-export type ImportPhase = 'starting' | 'importing' | 'complete' | 'error'
+export type ImportPhase = 'starting' | 'importing' | 'complete' | 'error' | 'cancelled'
+export type ImportOutcome = 'success' | 'partial' | 'failed' | 'cancelled'
 
 // Base export entry interface
 export interface ExportEntry {
@@ -95,6 +96,7 @@ export interface ImportEntry {
   itemTotal: number
   processedDocs: number
   totalDocs: number
+  outcome?: ImportOutcome
 }
 
 // Any active transfer (export or import)
@@ -110,6 +112,10 @@ export interface CompletedExport {
   label: string
   filePath: string | undefined
   completedAt: number
+  outcome?: ImportOutcome
+  processedDocs?: number
+  totalDocs?: number
+  modalOpener?: () => void
 }
 
 // Event data types from backend
@@ -157,7 +163,7 @@ export interface ExportQueueContextValue {
   removeTrackedExport: (exportId: string) => void
   trackImport: (connectionId: string, database: string, collections: string[] | null, label: string, modalOpener?: () => void) => string
   updateTrackedImport: (importId: string, updates: Partial<ImportEntry>) => void
-  completeTrackedImport: (importId: string) => void
+  completeTrackedImport: (importId: string, outcome?: ImportOutcome) => void
   removeTrackedImport: (importId: string) => void
   getLeadingExport: () => ExportEntryUnion | null
   cancelExport: (exportId: string) => void
@@ -465,8 +471,8 @@ export function ExportQueueProvider({ children }: ExportQueueProviderProps): Rea
     })
   }, [])
 
-  // Complete a tracked import (move to completed list)
-  const completeTrackedImport = useCallback((importId: string): void => {
+  // Complete a tracked import while retaining its outcome and reopen action in history.
+  const completeTrackedImport = useCallback((importId: string, outcome: ImportOutcome = 'success'): void => {
     setImports(prev => {
       const entry = prev.find(e => e.id === importId)
       if (!entry) return prev
@@ -480,6 +486,10 @@ export function ExportQueueProvider({ children }: ExportQueueProviderProps): Rea
         label: entry.label,
         filePath: undefined,
         completedAt: Date.now(),
+        outcome,
+        processedDocs: entry.processedDocs,
+        totalDocs: entry.totalDocs,
+        modalOpener: entry.modalOpener,
       }, ...completed].slice(0, 20))
 
       return prev.filter(e => e.id !== importId)
