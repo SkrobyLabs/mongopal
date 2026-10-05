@@ -112,6 +112,12 @@ export interface TableViewProps {
   onHiddenColumnsChange?: (columns: Set<string>) => void
   /** All available columns (including hidden) */
   allAvailableColumns?: string[]
+  /** Run a server-side sort for a column. */
+  onSort?: (column: string, direction: 1 | -1) => void
+  /** Add a typed value filter for a field. */
+  onFilterByValue?: (field: string, value: unknown) => void
+  /** Explains why query-changing table actions are unavailable. */
+  queryActionsUnavailableReason?: string
 }
 
 // =============================================================================
@@ -351,6 +357,9 @@ export default function TableView({
   onHiddenColumnsChange = () => {},
   // allAvailableColumns is passed for future column picker UI but not currently used
   allAvailableColumns: _allAvailableColumns = [],
+  onSort,
+  onFilterByValue,
+  queryActionsUnavailableReason,
 }: TableViewProps): React.JSX.Element {
   const [expandedColumns, setExpandedColumns] = useState<Set<string>>(new Set())
   const rawColumns = useMemo(() => extractColumns(documents, expandedColumns), [documents, expandedColumns])
@@ -776,6 +785,17 @@ export default function TableView({
     })
   }
 
+  const openHeaderMenu = (column: string, anchor: HTMLElement): void => {
+    const rect = anchor.getBoundingClientRect()
+    setHeaderContextMenu({ x: rect.left, y: rect.bottom, column })
+  }
+
+  const openDocumentMenu = (doc: MongoDocument, anchor: HTMLElement): void => {
+    const rect = anchor.getBoundingClientRect()
+    setDocumentMenuPlacement({ left: rect.right, top: rect.bottom })
+    setContextMenu({ x: rect.right, y: rect.bottom, doc, cellKey: null, cellValue: undefined })
+  }
+
   const handleContextMenu = (e: ReactMouseEvent<HTMLTableRowElement | HTMLTableCellElement>, doc: MongoDocument, cellKey: string | null = null, cellValue: unknown = null): void => {
     e.preventDefault()
     e.stopPropagation()
@@ -966,6 +986,15 @@ export default function TableView({
                     )}
                     {/* Column name */}
                     <span className={`${isSub ? 'text-text-muted' : ''} ${isMasked ? 'text-warning/80' : ''}`}>{isSub ? `\u21B3 ${displayName}` : displayName}</span>
+                    <button
+                      type="button"
+                      className="ml-auto opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 icon-btn p-0.5 rounded hover:bg-surface-active"
+                      aria-label={`Column actions for ${col}`}
+                      title={`Column actions for ${col}`}
+                      onClick={(e) => { e.stopPropagation(); openHeaderMenu(col, e.currentTarget) }}
+                    >
+                      <span aria-hidden="true">⋮</span>
+                    </button>
                     {/* Expand button for expandable columns */}
                     {canExpand && !isExpanded && (
                       <button
@@ -1009,7 +1038,7 @@ export default function TableView({
                   return (
                     <tr
                       key={docId || actualIndex}
-                      className={`table-row border-b border-surface ${
+                      className={`table-row group border-b border-surface ${
                         isSelected
                           ? 'row-selected'
                           : isCompareSource
@@ -1062,6 +1091,15 @@ export default function TableView({
                         style={{ width: 52, minWidth: 52 }}
                         onDoubleClick={(e) => e.stopPropagation()}
                       >
+                        <button
+                          type="button"
+                          className="mr-1 opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 icon-btn p-0.5 rounded hover:bg-surface-active"
+                          aria-label={`Document actions for row ${actualIndex + 1}`}
+                          title="Document actions"
+                          onClick={(e) => openDocumentMenu(doc, e.currentTarget)}
+                        >
+                          <span aria-hidden="true">⋮</span>
+                        </button>
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -1139,6 +1177,20 @@ export default function TableView({
                   Copy "{contextMenu.cellKey}" value
                 </>
               )}
+            </button>
+          )}
+          {contextMenu.cellKey && (
+            <button
+              role="menuitem"
+              disabled={!onFilterByValue}
+              title={queryActionsUnavailableReason}
+              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => {
+                if (onFilterByValue && contextMenu.cellKey) onFilterByValue(contextMenu.cellKey, contextMenu.cellValue)
+                setContextMenu(null)
+              }}
+            >
+              Filter by this value
             </button>
           )}
           {/* Document-level copy options */}
@@ -1249,6 +1301,25 @@ export default function TableView({
             top: headerContextMenu.y,
           }}
         >
+          <button
+            role="menuitem"
+            disabled={!onSort}
+            title={queryActionsUnavailableReason}
+            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
+            onClick={() => { onSort?.(headerContextMenu.column, 1); setHeaderContextMenu(null) }}
+          >
+            Sort ascending
+          </button>
+          <button
+            role="menuitem"
+            disabled={!onSort}
+            title={queryActionsUnavailableReason}
+            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
+            onClick={() => { onSort?.(headerContextMenu.column, -1); setHeaderContextMenu(null) }}
+          >
+            Sort descending
+          </button>
+          <div className="border-t border-border my-1" />
           {/* Mask/Unmask Column */}
           <button
             role="menuitem"

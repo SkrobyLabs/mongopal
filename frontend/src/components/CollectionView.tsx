@@ -30,7 +30,7 @@ import { useConnection } from './contexts/ConnectionContext'
 import { useTab } from './contexts/TabContext'
 // Debug context is used by extracted hooks (useQueryExecution)
 import { loadHiddenColumns, saveHiddenColumns, MongoDocument } from '../utils/tableViewUtils'
-import { parseFilterFromQuery, isSimpleFindQuery } from '../utils/queryParser'
+import { buildFullQuery, parseFilterFromQuery, parseProjectionFromQuery, isSimpleFindQuery } from '../utils/queryParser'
 import { validateQuery, toMonacoMarkers, QueryDiagnostic, MonacoInstance } from '../utils/queryValidator'
 import { validateFilter, fieldWarningsToMonacoDiagnostics, FieldWarning, MonacoDiagnostic } from '../utils/fieldValidator'
 import { createQueryCompletionProvider } from '../utils/queryCompletionProvider'
@@ -355,6 +355,32 @@ export default function CollectionView({
 
   // Active editor buffer for the current mode (F076).
   const activeQueryText = queryExec.queryMode === 'sql' ? queryExec.sqlQuery : queryExec.query
+
+  const canMutateTableQuery = queryExec.queryMode === 'mongo' && isSimpleFindQuery(queryExec.query)
+  const tableQueryUnavailableReason = canMutateTableQuery
+    ? undefined
+    : 'Table sort and filter are available for simple Mongo find queries only.'
+  const runTableQuery = useCallback((nextQuery: string): void => {
+    queryExec.setQuery(nextQuery)
+    queryExec.setSkip(0)
+    queueMicrotask(() => { void queryExec.executeQuery() })
+  }, [queryExec])
+  const handleTableSort = useCallback((field: string, direction: 1 | -1): void => {
+    if (!canMutateTableQuery) return
+    const filter = parseFilterFromQuery(queryExec.query)
+    const projection = parseProjectionFromQuery(queryExec.query) || undefined
+    runTableQuery(`${buildFullQuery(collection, filter, projection)}.sort(${JSON.stringify({ [field]: direction })})`)
+  }, [canMutateTableQuery, collection, queryExec.query, runTableQuery])
+  const handleTableFilter = useCallback((field: string, value: unknown): void => {
+    if (!canMutateTableQuery) return
+    try {
+      const currentFilter = JSON.parse(parseFilterFromQuery(queryExec.query)) as Record<string, unknown>
+      const projection = parseProjectionFromQuery(queryExec.query) || undefined
+      runTableQuery(buildFullQuery(collection, JSON.stringify({ ...currentFilter, [field]: value }), projection))
+    } catch {
+      notify.warning('Filter by value is unavailable because the current find filter cannot be safely updated.')
+    }
+  }, [canMutateTableQuery, collection, notify, queryExec.query, runTableQuery])
 
   const bulkActions = useBulkActions({
     connectionId,
@@ -1551,6 +1577,9 @@ export default function CollectionView({
             hiddenColumns={hiddenColumns}
             onHiddenColumnsChange={handleHiddenColumnsChange}
             allAvailableColumns={queryExec.allAvailableColumns}
+            onSort={canMutateTableQuery ? handleTableSort : undefined}
+            onFilterByValue={canMutateTableQuery ? handleTableFilter : undefined}
+            queryActionsUnavailableReason={tableQueryUnavailableReason}
           />
         ) : (
           <MonacoErrorBoundary>
