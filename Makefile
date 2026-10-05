@@ -44,7 +44,7 @@ help:
 	@echo ""
 	@echo "Development:"
 	@echo "  dev            Start development server with hot-reload"
-	@echo "  run            Stop running instances, build and launch the application"
+	@echo "  run            Build and launch the application, restarting existing instances"
 	@echo "  generate       Generate Wails bindings"
 	@echo "  doctor         Run Wails doctor to verify setup"
 	@echo ""
@@ -154,12 +154,15 @@ build/appicon.png: build/appicon.svg
 build: .require-wails appicon generate
 	$(WAILS) build $(BUILD_TAG_FLAGS) -ldflags "$(VERSION_LDFLAGS)"
 
-# Stop old instances before building (Windows locks running executables).
-# Keep build in the recipe so make -j cannot build before shutdown completes.
+# Windows locks running executables, so stop its old instances before building.
+# On macOS/Linux, keep the old instance running until the build succeeds.
+# Keep build in the recipe to preserve this ordering even with make -j.
 run:
 ifeq ($(DETECTED_OS),Windows)
 	@MSYS_NO_PATHCONV=1 taskkill /F /IM MongoPal.exe 2>/dev/null || [ $$? -eq 128 ]
-else
+endif
+	$(MAKE) build
+ifneq ($(filter Darwin Linux,$(DETECTED_OS)),)
 	@echo "Stopping running MongoPal instances..."
 	@pkill -TERM -u "$$(id -u)" -x '[Mm]ongo[Pp]al' || [ $$? -eq 1 ]
 	@attempt=0; \
@@ -172,7 +175,6 @@ else
 		attempt=$$((attempt + 1)); \
 	done
 endif
-	$(MAKE) build
 ifeq ($(DETECTED_OS),Windows)
 	@if [ -x build/bin/MongoPal.exe ]; then \
 		./build/bin/MongoPal.exe; \
