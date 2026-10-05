@@ -9,7 +9,8 @@ import ConnectionShareOverlay from './connection-form/components/ConnectionShare
 // =============================================================================
 
 interface ConnectionManagerProps {
-  onAddConnection: () => void
+  onAddConnection: (saveAndConnect?: boolean) => void
+  onPasteUri: () => void
   onEditConnection: (conn: SavedConnection) => void
   onClose: () => void
 }
@@ -148,6 +149,7 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuState & { onClose: () 
 
 export default function ConnectionManager({
   onAddConnection,
+  onPasteUri,
   onEditConnection,
   onClose,
 }: ConnectionManagerProps): React.ReactElement {
@@ -671,7 +673,7 @@ export default function ConnectionManager({
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border flex-shrink-0">
           <button
             className="btn btn-primary py-1.5 px-3 text-sm flex items-center gap-1.5"
-            onClick={onAddConnection}
+            onClick={() => onAddConnection()}
           >
             <PlusIcon className="w-3.5 h-3.5" />
             Add Connection
@@ -740,17 +742,17 @@ export default function ConnectionManager({
                 <div>
                   <h3 className="text-text font-semibold text-base mb-2">No Connections</h3>
                   <p className="text-text-muted text-sm leading-relaxed">
-                    Add your first connection or import one from a colleague.
+                    Add your first connection or paste a MongoDB URI.
                   </p>
                 </div>
                 <div className="flex flex-col gap-2">
-                  <button className="btn btn-primary w-full py-2" onClick={onAddConnection}>
+                  <button className="btn btn-primary w-full py-2" onClick={() => onAddConnection(true)}>
                     <PlusIcon className="w-4 h-4 mr-2" />
                     Add Connection
                   </button>
-                  <button className="btn btn-ghost w-full py-2" onClick={() => setShareOverlay({ mode: 'import' })}>
+                  <button className="btn btn-ghost w-full py-2" onClick={onPasteUri}>
                     <ImportIcon className="w-4 h-4 mr-2" />
-                    Import Connection
+                    Paste URI
                   </button>
                 </div>
               </div>

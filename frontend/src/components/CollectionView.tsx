@@ -38,7 +38,7 @@ import { createSqlCompletionProvider } from '../utils/sqlConverter/sqlCompletion
 import { convertSQL, ConversionResult } from '../utils/sqlConverter'
 import { useEditorLayout } from '../hooks/useEditorLayout'
 import { useQueryHistory, QueryHistoryItem } from '../hooks/useQueryHistory'
-import { useQueryExecution } from '../hooks/useQueryExecution'
+import { buildDefaultSql, useQueryExecution } from '../hooks/useQueryExecution'
 import { useBulkActions } from '../hooks/useBulkActions'
 
 // =============================================================================
@@ -59,6 +59,7 @@ export interface CollectionViewProps {
   tabId: string
   /** Whether this tab was restored from session */
   restored?: boolean
+  onImport?: () => void
 }
 
 /**
@@ -142,6 +143,12 @@ const HistoryIcon = ({ className = 'w-4 h-4' }: IconProps): ReactNode => (
 const PlusIcon = ({ className = 'w-4 h-4' }: IconProps): ReactNode => (
   <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+  </svg>
+)
+
+const ImportIcon = ({ className = 'w-4 h-4' }: IconProps): ReactNode => (
+  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
   </svg>
 )
 
@@ -325,6 +332,7 @@ export default function CollectionView({
   collection,
   tabId,
   restored,
+  onImport,
 }: CollectionViewProps): ReactNode {
   const { connect } = useConnection()
   const { notify } = useNotification()
@@ -688,8 +696,9 @@ export default function CollectionView({
 
   // Helper to open insert tab
   const handleInsertDocument = useCallback((): void => {
+    if (queryExec.readOnly || !queryExec.isConnected) return
     openInsertTab(connectionId, database, collection)
-  }, [openInsertTab, connectionId, database, collection])
+  }, [queryExec.readOnly, queryExec.isConnected, openInsertTab, connectionId, database, collection])
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1040,17 +1049,30 @@ export default function CollectionView({
                   Changes not run
                 </span>
               )}
-              <button
-                className={`btn btn-secondary flex items-center gap-1.5 ${
-                  queryExec.readOnly || !queryExec.isConnected ? 'opacity-50 cursor-not-allowed' : ''
-                }`}
-                onClick={handleInsertDocument}
-                disabled={queryExec.readOnly || !queryExec.isConnected}
-                title={queryExec.readOnly ? 'Read-only mode' : 'Insert new document (Cmd+N)'}
-              >
-                <PlusIcon className="w-4 h-4" />
-                <span>Insert</span>
-              </button>
+              {!queryExec.readOnly && (
+                <>
+                  <button
+                    className={`btn btn-secondary flex items-center gap-1.5 ${!queryExec.isConnected ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    onClick={handleInsertDocument}
+                    disabled={!queryExec.isConnected}
+                    title={`Insert new document (${navigator.platform.toUpperCase().includes('MAC') ? 'Cmd' : 'Ctrl'}+N)`}
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                    <span>Insert</span>
+                  </button>
+                  {onImport && (
+                    <button
+                      className={`btn btn-secondary flex items-center gap-1.5 ${!queryExec.isConnected ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      onClick={onImport}
+                      disabled={!queryExec.isConnected}
+                      title={!queryExec.isConnected ? 'Connect to database first' : 'Import into this database'}
+                    >
+                      <ImportIcon className="w-4 h-4" />
+                      <span>Import</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
             <div className="flex items-center gap-1 overflow-visible">
               <SavedQueriesDropdown
@@ -1564,13 +1586,14 @@ export default function CollectionView({
           </div>
         ) : queryExec.documents.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-text-muted gap-3">
-            <span>{queryExec.hasUnrunChanges ? 'Query changes have not been run' : parseFilterFromQuery(queryExec.query) === '{}' ? 'This collection is empty' : 'No documents match this query'}</span>
-            {!queryExec.hasUnrunChanges && parseFilterFromQuery(queryExec.query) !== '{}' && queryExec.queryMode === 'mongo' && isSimpleFindQuery(queryExec.query) && (
+            <span>{queryExec.hasUnrunChanges ? 'Query changes have not been run' : (queryExec.queryMode === 'mongo' ? parseFilterFromQuery(queryExec.query) === '{}' : queryExec.sqlQuery.trim() === buildDefaultSql(collection)) ? 'This collection is empty' : 'No documents match this query'}</span>
+            {!queryExec.hasUnrunChanges && (queryExec.queryMode === 'mongo' ? parseFilterFromQuery(queryExec.query) !== '{}' && isSimpleFindQuery(queryExec.query) : queryExec.sqlQuery.trim() !== buildDefaultSql(collection)) && (
               <div className="flex gap-2">
                 <button
                   className="btn btn-secondary text-sm"
                   onClick={() => {
-                    queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    if (queryExec.queryMode === 'mongo') queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    else queryExec.setSqlQuery(buildDefaultSql(collection))
                     queryExec.setSkip(0)
                   }}
                 >
@@ -1579,7 +1602,8 @@ export default function CollectionView({
                 <button
                   className="btn btn-primary text-sm"
                   onClick={() => {
-                    queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    if (queryExec.queryMode === 'mongo') queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    else queryExec.setSqlQuery(buildDefaultSql(collection))
                     queryExec.setSkip(0)
                     queueMicrotask(() => { void queryExec.executeQuery() })
                   }}

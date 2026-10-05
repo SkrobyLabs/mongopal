@@ -23,11 +23,13 @@ import ConnectionShareOverlay from './components/ConnectionShareOverlay';
 interface ConnectionFormV2Props {
   connection?: any; // SavedConnection or ExtendedConnection
   folders: Array<{ id: string; name: string }>;
-  onSave: (conn: any) => void;
+  onSave: (conn: any) => Promise<void>;
   onCancel: () => void;
+  openUriImport?: boolean;
+  saveAndConnect?: boolean;
 }
 
-export function ConnectionFormV2({ connection, folders, onSave, onCancel }: ConnectionFormV2Props) {
+export function ConnectionFormV2({ connection, folders, onSave, onCancel, openUriImport = false, saveAndConnect = false }: ConnectionFormV2Props) {
   // Initialize form data
   const [formData, setFormData] = useState<ConnectionFormData>(() => {
     if (connection) {
@@ -49,7 +51,7 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel }: Conn
     }
   });
 
-  const [mode, setMode] = useState<FormMode>('form');
+  const [mode, setMode] = useState<FormMode>(openUriImport ? 'uri' : 'form');
   const [activeTab, setActiveTab] = useState<TabId>('connection');
 
   // Progressive disclosure: Basic vs Advanced mode
@@ -70,8 +72,10 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel }: Conn
   const [uriCopied, setUriCopied] = useState(false);
   const [uriIncludeCredentials, setUriIncludeCredentials] = useState(false);
   const [uriIncludeMongoPalParams, setUriIncludeMongoPalParams] = useState(true);
-  const [showParseOverlay, setShowParseOverlay] = useState(false);
+  const [showParseOverlay, setShowParseOverlay] = useState(openUriImport);
   const [shareOverlay, setShareOverlay] = useState<'export' | 'import' | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Track which passwords exist but haven't been loaded (for security)
   const [passwordExists, setPasswordExists] = useState(false);
@@ -478,7 +482,15 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel }: Conn
       formData: JSON.stringify(formData),
     };
 
-    onSave(extendedConn);
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await onSave(extendedConn);
+    } catch {
+      setSaveError('Unable to save this connection. Check the connection details and try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const tabErrors = errors.filter(e => e.tab === activeTab);
@@ -780,6 +792,12 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel }: Conn
           <ValidationSummary errors={errors} onJumpToError={handleJumpToError} />
         )}
 
+        {saveError && (
+          <div className="mx-6 mb-3 rounded-md border border-red-800 bg-error-dark/20 px-3 py-2 text-sm text-error" role="alert">
+            {saveError}
+          </div>
+        )}
+
         {/* Test Result Panel */}
         {testResult && (
           <div className={`px-6 py-3 border-t ${
@@ -856,11 +874,11 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel }: Conn
             </button>
             <button
               onClick={handleSave}
-              disabled={errors.some(e => e.severity === 'error')}
+              disabled={errors.some(e => e.severity === 'error') || isSaving}
               className="px-4 py-2 bg-primary hover:bg-primary/80 text-white rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Save Connection (Cmd/Ctrl+S)"
+              title={`${saveAndConnect ? 'Save and connect' : 'Save Connection'} (Cmd/Ctrl+S)`}
             >
-              Save Connection
+              {isSaving ? 'Saving...' : saveAndConnect ? 'Save & Connect' : 'Save Connection'}
             </button>
           </div>
         </div>

@@ -144,6 +144,13 @@ describe('ConnectionFormV2', () => {
   })
 
   describe('URI Mode', () => {
+    it('opens the URI importer for the first-run paste flow', () => {
+      render(<ConnectionFormV2 folders={mockFolders} onSave={vi.fn()} onCancel={vi.fn()} openUriImport saveAndConnect />)
+
+      expect(screen.getByText('Import from URI')).toBeInTheDocument()
+      expect(screen.getByText('Save & Connect')).toBeInTheDocument()
+    })
+
     it('switches to URI mode', () => {
       const onSave = vi.fn()
       const onCancel = vi.fn()
@@ -436,6 +443,17 @@ describe('ConnectionFormV2', () => {
   })
 
   describe('Save Functionality', () => {
+    it('keeps save failures generic when the backend error includes a URI', async () => {
+      const onSave = vi.fn().mockRejectedValue(new Error('mongodb://user:secret@example.com:27017 failed'))
+      render(<ConnectionFormV2 folders={mockFolders} onSave={onSave} onCancel={vi.fn()} saveAndConnect />)
+
+      fireEvent.change(screen.getByTestId('connection-name'), { target: { value: 'Test Connection' } })
+      fireEvent.click(screen.getByText('Save & Connect'))
+
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Unable to save this connection'))
+      expect(screen.queryByText(/user:secret/)).not.toBeInTheDocument()
+    })
+
     it('calls onSave with ExtendedConnection data', async () => {
       const onSave = vi.fn()
       const onCancel = vi.fn()

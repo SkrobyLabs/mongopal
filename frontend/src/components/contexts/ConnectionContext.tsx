@@ -120,6 +120,10 @@ interface ConnectionProviderProps {
 // Get go bindings at runtime (for testability)
 const getGo = (): ConnectionAppBindings | undefined => window.go?.main?.App as ConnectionAppBindings | undefined
 
+function redactConnectionUri(message: string): string {
+  return message.replace(/mongodb(?:\+srv)?:\/\/[^\s'"`]+/gi, 'MongoDB connection URI')
+}
+
 // =============================================================================
 // Context and Provider
 // =============================================================================
@@ -182,9 +186,9 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
       }
     } catch (err) {
       const duration = Math.round(performance.now() - startTime)
-      const errorMessage = err instanceof Error ? err.message : String(err)
+      const errorMessage = redactConnectionUri(err instanceof Error ? err.message : String(err))
       log(`Failed to connect to "${connName}" (${duration}ms)`, { connectionId: connId, error: errorMessage, duration })
-      console.error('Failed to connect:', err)
+      console.error('Failed to connect')
       notify.error(`${connName}: ${getErrorSummary(errorMessage)}`)
     } finally {
       setConnectingIds(prev => {

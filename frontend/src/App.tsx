@@ -91,6 +91,7 @@ function App(): JSX.Element {
     connections,
     folders,
     activeConnections,
+    connect,
     deleteConnection,
     getConnectionById,
     loadConnections,
@@ -119,6 +120,9 @@ function App(): JSX.Element {
   const [showConnectionManager, setShowConnectionManager] = useState<boolean>(false)
   const [showConnectionForm, setShowConnectionForm] = useState<boolean>(false)
   const [editingConnection, setEditingConnection] = useState<SavedConnection | null>(null)
+  const [openUriImport, setOpenUriImport] = useState<boolean>(false)
+  const [saveAndConnect, setSaveAndConnect] = useState<boolean>(false)
+  const [connectionToConnect, setConnectionToConnect] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState<boolean>(false)
   const [showKeyboardShortcuts, setShowKeyboardShortcuts] = useState<boolean>(false)
   const [showPerformance, setShowPerformance] = useState<boolean>(false)
@@ -248,13 +252,24 @@ function App(): JSX.Element {
   }, [currentTab, closeActiveTab, closeAllTabs, goToTab, nextTab, previousTab])
 
   // Connection form actions
-  const handleAddConnection = (): void => {
+  const handleAddConnection = (connectAfterSave = false): void => {
     setEditingConnection(null)
+    setOpenUriImport(false)
+    setSaveAndConnect(connectAfterSave)
+    setShowConnectionForm(true)
+  }
+
+  const handlePasteUri = (): void => {
+    setEditingConnection(null)
+    setOpenUriImport(true)
+    setSaveAndConnect(true)
     setShowConnectionForm(true)
   }
 
   const handleEditConnection = (conn: SavedConnection): void => {
     setEditingConnection(conn)
+    setOpenUriImport(false)
+    setSaveAndConnect(false)
     setShowConnectionForm(true)
   }
 
@@ -263,15 +278,26 @@ function App(): JSX.Element {
       // @ts-ignore - Wails binding
       await window.go.main.App.SaveExtendedConnection(extendedConn)
 
-      notify.success('Connection saved successfully')
       setShowConnectionForm(false)
       setEditingConnection(null)
       await loadConnections()
+      if (saveAndConnect) {
+        setConnectionToConnect(extendedConn.id)
+      } else {
+        notify.success('Connection saved successfully')
+      }
     } catch (error) {
-      console.error('Failed to save connection:', error)
-      notify.error(`Failed to save connection: ${error}`)
+      console.error('Failed to save connection')
+      throw error
     }
   }
+
+  useEffect(() => {
+    if (!connectionToConnect || !connections.some(connection => connection.id === connectionToConnect)) return
+    const connectionId = connectionToConnect
+    setConnectionToConnect(null)
+    void connect(connectionId)
+  }, [connectionToConnect, connections, connect])
 
   const handleDeleteConnection = (connId: string): void => {
     const conn = connections.find(c => c.id === connId)
@@ -434,6 +460,12 @@ function App(): JSX.Element {
                       collection={tab.collection}
                       tabId={tab.id}
                       restored={tab.restored}
+                      onImport={() => setUnifiedImportModal({
+                        connectionId: tab.connectionId,
+                        connectionName: getConnectionById(tab.connectionId)?.name || 'Connection',
+                        databaseName: tab.database,
+                        visible: true,
+                      })}
                     />
                   </div>
                 )
@@ -570,7 +602,8 @@ function App(): JSX.Element {
       {showConnectionManager && (
         <div style={{ display: showConnectionForm ? 'none' : undefined }}>
           <ConnectionManager
-            onAddConnection={() => { handleAddConnection() }}
+            onAddConnection={handleAddConnection}
+            onPasteUri={handlePasteUri}
             onEditConnection={(conn) => { handleEditConnection(conn) }}
             onClose={() => setShowConnectionManager(false)}
           />
@@ -583,8 +616,12 @@ function App(): JSX.Element {
           connection={editingConnection ?? undefined}
           folders={folders}
           onSave={handleSaveConnection}
+          openUriImport={openUriImport}
+          saveAndConnect={saveAndConnect}
           onCancel={() => {
             setShowConnectionForm(false)
+            setOpenUriImport(false)
+            setSaveAndConnect(false)
           }}
         />
       )}
