@@ -1558,9 +1558,36 @@ export default function CollectionView({
           </div>
         ) : viewMode === 'explain' ? (
           <ExplainPanel result={queryExec.explainResult} explaining={queryExec.explaining} />
-        ) : queryExec.documents.length === 0 ? (
+        ) : queryExec.error ? (
           <div className="h-full flex items-center justify-center text-text-muted">
-            <span>No documents found</span>
+            <span>Query failed. Review the error above and run it again.</span>
+          </div>
+        ) : queryExec.documents.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-text-muted gap-3">
+            <span>{queryExec.hasUnrunChanges ? 'Query changes have not been run' : parseFilterFromQuery(queryExec.query) === '{}' ? 'This collection is empty' : 'No documents match this query'}</span>
+            {!queryExec.hasUnrunChanges && parseFilterFromQuery(queryExec.query) !== '{}' && queryExec.queryMode === 'mongo' && isSimpleFindQuery(queryExec.query) && (
+              <div className="flex gap-2">
+                <button
+                  className="btn btn-secondary text-sm"
+                  onClick={() => {
+                    queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    queryExec.setSkip(0)
+                  }}
+                >
+                  Clear filter
+                </button>
+                <button
+                  className="btn btn-primary text-sm"
+                  onClick={() => {
+                    queryExec.setQuery(buildFullQuery(collection, '{}'))
+                    queryExec.setSkip(0)
+                    queueMicrotask(() => { void queryExec.executeQuery() })
+                  }}
+                >
+                  Show all
+                </button>
+              </div>
+            )}
           </div>
         ) : viewMode === 'table' ? (
           <TableView
