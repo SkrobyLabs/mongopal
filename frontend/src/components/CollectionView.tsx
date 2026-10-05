@@ -952,6 +952,12 @@ export default function CollectionView({
           {/* Buttons row */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
+              <span
+                className="max-w-[280px] truncate rounded bg-surface px-2 py-1 text-xs text-text-muted"
+                title={`${queryExec.connection?.name || connectionId} / ${database} / ${collection}${queryExec.readOnly ? ' (read-only)' : ''}`}
+              >
+                {queryExec.connection?.name || connectionId} / {database} / {collection}{queryExec.readOnly ? ' · Read-only' : ''}
+              </span>
               {/* SQL mode toggle (F076) */}
               <div className="flex rounded overflow-hidden border border-border" role="tablist" aria-label="Query language">
                 <button

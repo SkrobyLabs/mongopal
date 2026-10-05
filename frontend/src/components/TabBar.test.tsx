@@ -98,6 +98,24 @@ describe('TabBar', () => {
   })
 
   describe('tab rendering', () => {
+    it('disambiguates default collection labels while preserving custom labels', () => {
+      mockedUseTab.mockReturnValue({
+        ...defaultMockContext,
+        tabs: [
+          createTab({ id: 'one', connectionId: 'conn-one', database: 'first', collection: 'users', label: 'users' }),
+          createTab({ id: 'two', connectionId: 'conn-two', database: 'second', collection: 'users', label: 'users' }),
+          createTab({ id: 'three', connectionId: 'conn-three', database: 'third', collection: 'users', label: 'Pinned users' }),
+        ],
+        activeTab: 'one',
+      })
+
+      render(<TabBar />)
+      expect(screen.getByText('users · first · conn-one')).toBeInTheDocument()
+      expect(screen.getByText('users · second · conn-two')).toBeInTheDocument()
+      expect(screen.getByText('Pinned users')).toBeInTheDocument()
+      expect(screen.getByText('Pinned users').closest('[role="tab"]')).toHaveAttribute('title', 'conn-three / third / users')
+    })
+
     it('renders collection tabs with correct label', () => {
       mockedUseTab.mockReturnValue({
         ...defaultMockContext,

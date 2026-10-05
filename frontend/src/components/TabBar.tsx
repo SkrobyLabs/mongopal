@@ -165,6 +165,16 @@ export default function TabBar(): React.JSX.Element {
     if (!a.pinned && b.pinned) return 1
     return 0
   })
+  const sameCollectionTabs = new Set(
+    tabs.filter(tab => tab.type === 'collection').map(tab => tab.collection).filter((collection, _index, values) => values.filter(value => value === collection).length > 1)
+  )
+  const tabNamespace = (tab: Tab): string => `${tab.connectionId} / ${tab.database} / ${tab.collection}`
+  const tabLabel = (tab: Tab): string => {
+    if (tab.type === 'collection' && tab.label === tab.collection && sameCollectionTabs.has(tab.collection)) {
+      return `${tab.collection} · ${tab.database} · ${tab.connectionId}`
+    }
+    return tab.label
+  }
 
   const handleDragStart = (e: DragEvent<HTMLDivElement>, tab: Tab): void => {
     setDraggedTab(tab)
@@ -261,6 +271,7 @@ export default function TabBar(): React.JSX.Element {
           tabIndex={0}
           role="tab"
           aria-selected={activeTab === tab.id}
+          title={tabNamespace(tab)}
           onKeyDown={(e) => handleTabKeyDown(e, tab.id)}
         >
           {/* Connection color indicator */}
@@ -308,7 +319,7 @@ export default function TabBar(): React.JSX.Element {
               spellCheck={false}
             />
           ) : (
-            <span className="truncate max-w-[150px]">{tab.label}</span>
+            <span className="truncate max-w-[150px]" title={tabNamespace(tab)}>{tabLabel(tab)}</span>
           )}
 
           {/* Dirty indicator dot - show when document has unsaved changes */}
