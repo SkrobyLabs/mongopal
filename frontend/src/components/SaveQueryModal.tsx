@@ -14,6 +14,8 @@ export interface ExistingQuery {
   id: string
   name: string
   description?: string
+  queryMode?: 'mongo' | 'sql'
+  formatVersion?: number
 }
 
 /**
@@ -32,6 +34,7 @@ export interface SaveQueryModalProps {
   collection: string
   /** The query string to save */
   query: string
+  queryMode?: 'mongo' | 'sql'
   /** If provided, we're editing an existing query */
   existingQuery?: ExistingQuery | null
   /** Callback when the query is saved */
@@ -48,6 +51,7 @@ export default function SaveQueryModal({
   database,
   collection,
   query,
+  queryMode = 'mongo',
   existingQuery = null,
   onSaved,
 }: SaveQueryModalProps): React.ReactElement | null {
@@ -90,6 +94,9 @@ export default function SaveQueryModal({
         database,
         collection,
         query,
+        // Renaming old saves must not reinterpret their filter-only payload.
+        queryMode: existingQuery ? existingQuery.queryMode : queryMode,
+        formatVersion: existingQuery ? existingQuery.formatVersion : 1,
       }
 
       if (go?.SaveQuery) {

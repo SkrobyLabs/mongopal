@@ -1,7 +1,16 @@
 import { useState, useEffect, useRef, useCallback, KeyboardEvent } from 'react'
 import { SavedQuery } from '../types/wails.d'
+import { buildFullQuery } from '../utils/queryParser'
 
 const go = window.go?.main?.App
+
+/** Decode old filter-only saves without changing full editor text. */
+export function getSavedQueryEditorState(saved: SavedQuery): { text: string; mode: 'mongo' | 'sql' } {
+  if (saved.formatVersion === 1) {
+    return { text: saved.query, mode: saved.queryMode === 'sql' ? 'sql' : 'mongo' }
+  }
+  return { text: buildFullQuery(saved.collection, saved.query), mode: 'mongo' }
+}
 
 /**
  * Props for the SavedQueriesDropdown component.
@@ -14,7 +23,7 @@ export interface SavedQueriesDropdownProps {
   /** Collection name to filter queries */
   collection: string
   /** Callback when a query is selected */
-  onSelectQuery?: (query: string) => void
+  onSelectQuery?: (query: SavedQuery) => void
   /** Callback to open the queries manager */
   onManageQueries?: () => void
   /** Trigger to refresh the queries list */
@@ -94,7 +103,7 @@ export default function SavedQueriesDropdown({
   }
 
   const handleSelectQuery = (query: SavedQuery): void => {
-    onSelectQuery?.(query.query)
+    onSelectQuery?.(query)
     setIsOpen(false)
   }
 
@@ -204,7 +213,7 @@ export default function SavedQueriesDropdown({
 
           <div className="px-3 py-2 border-t border-border">
             <p className="text-xs text-text-dim">
-              Click to load query into filter
+              Load into editor, then Run when ready
             </p>
           </div>
         </div>

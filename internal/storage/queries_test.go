@@ -309,3 +309,53 @@ func TestQueryService_NotFoundError(t *testing.T) {
 		t.Error("Expected error for deleting non-existent query")
 	}
 }
+
+func TestQueryService_FullEditorRoundTrip(t *testing.T) {
+	for _, mode := range []string{"mongo", "sql"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			text := "  db.users.find({active:true}, {name:1}).sort({name:-1}).limit(5)\n"
+			if mode == "sql" {
+				text = "  SELECT name FROM users WHERE active = true ORDER BY name DESC LIMIT 5\n"
+			}
+			saved, err := NewQueryService(dir).SaveQuery(types.SavedQuery{
+				Name: "Full query", ConnectionID: "connection", Database: "database", Collection: "users",
+				Query: text, QueryMode: mode, FormatVersion: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := NewQueryService(dir).GetQuery(saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Query != text || loaded.QueryMode != mode || loaded.FormatVersion != 1 || loaded.ConnectionID != "connection" || loaded.Database != "database" || loaded.Collection != "users" {
+				t.Fatalf("Editor state changed during roundtrip: %#v", loaded)
+			}
+		})
+	}
+}
+
+func TestQueryService_LegacyFilterRename(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `[{"id":"legacy","name":"Old filter","connectionId":"connection","database":"database","collection":"users","query":"{\"active\":true}"}]`
+	if err := os.WriteFile(filepath.Join(dir, "saved_queries.json"), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewQueryService(dir)
+	query, err := svc.GetQuery("legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query.Name = "Renamed filter"
+	if _, err := svc.SaveQuery(query); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := NewQueryService(dir).GetQuery("legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.FormatVersion != 0 || loaded.QueryMode != "" || loaded.Query != `{"active":true}` || loaded.Name != "Renamed filter" {
+		t.Fatalf("Legacy filter was reinterpreted: %#v", loaded)
+	}
+}

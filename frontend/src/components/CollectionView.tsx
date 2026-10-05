@@ -18,8 +18,10 @@ import DocumentDiffView from './DocumentDiffView'
 import ExplainPanel from './ExplainPanel'
 import CollectionExportButton from './CollectionExportButton'
 import MonacoErrorBoundary from './MonacoErrorBoundary'
-import SavedQueriesDropdown from './SavedQueriesDropdown'
+import SavedQueriesDropdown, { getSavedQueryEditorState } from './SavedQueriesDropdown'
+import type { SavedQuery } from '../types/wails.d'
 import SaveQueryModal from './SaveQueryModal'
+import { useNotification } from './NotificationContext'
 import SavedQueriesManager from './SavedQueriesManager'
 import ColumnVisibilityDropdown from './ColumnVisibilityDropdown'
 import AIQueryPanel from './AIQueryPanel'
@@ -28,7 +30,7 @@ import { useConnection } from './contexts/ConnectionContext'
 import { useTab } from './contexts/TabContext'
 // Debug context is used by extracted hooks (useQueryExecution)
 import { loadHiddenColumns, saveHiddenColumns, MongoDocument } from '../utils/tableViewUtils'
-import { parseFilterFromQuery, buildFullQuery, isSimpleFindQuery } from '../utils/queryParser'
+import { parseFilterFromQuery, isSimpleFindQuery } from '../utils/queryParser'
 import { validateQuery, toMonacoMarkers, QueryDiagnostic, MonacoInstance } from '../utils/queryValidator'
 import { validateFilter, fieldWarningsToMonacoDiagnostics, FieldWarning, MonacoDiagnostic } from '../utils/fieldValidator'
 import { createQueryCompletionProvider } from '../utils/queryCompletionProvider'
@@ -325,6 +327,7 @@ export default function CollectionView({
   restored,
 }: CollectionViewProps): ReactNode {
   const { connect } = useConnection()
+  const { notify } = useNotification()
   const { openDocumentTab, openViewDocumentTab, openInsertTab, markTabActivated } = useTab()
 
   // --- Extracted Hooks ---
@@ -408,6 +411,17 @@ export default function CollectionView({
   const [showSaveQueryModal, setShowSaveQueryModal] = useState<boolean>(false)
   const [showSavedQueriesManager, setShowSavedQueriesManager] = useState<boolean>(false)
   const [savedQueriesRefreshKey, setSavedQueriesRefreshKey] = useState<number>(0)
+
+  const handleSavedQuerySelected = (savedQuery: SavedQuery): void => {
+    if (savedQuery.connectionId !== connectionId || savedQuery.database !== database || savedQuery.collection !== collection) {
+      notify.warning(`Open ${savedQuery.database}.${savedQuery.collection} on the saved connection to load this query.`)
+      return
+    }
+    const saved = getSavedQueryEditorState(savedQuery)
+    queryExec.setQueryMode(saved.mode)
+    if (saved.mode === 'sql') queryExec.setSqlQuery(saved.text)
+    else queryExec.setQuery(saved.text)
+  }
 
   // Hidden columns state - persisted per collection
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() =>
@@ -991,21 +1005,14 @@ export default function CollectionView({
                 connectionId={connectionId}
                 database={database}
                 collection={collection}
-                onSelectQuery={(q: string) => {
-                  // Saved queries are mongo-only this ticket (F076).
-                  queryExec.setQueryMode('mongo')
-                  queryExec.setQuery(buildFullQuery(collection, q))
-                }}
+                onSelectQuery={handleSavedQuerySelected}
                 onManageQueries={() => setShowSavedQueriesManager(true)}
                 refreshTrigger={savedQueriesRefreshKey}
               />
               <button
-                className={`icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-primary ${
-                  queryExec.queryMode === 'sql' ? 'opacity-40 cursor-not-allowed' : ''
-                }`}
-                onClick={() => queryExec.queryMode === 'mongo' && setShowSaveQueryModal(true)}
-                disabled={queryExec.queryMode === 'sql'}
-                title={queryExec.queryMode === 'sql' ? 'Switch to MongoDB mode to save queries' : 'Save current query'}
+                className="icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-primary"
+                onClick={() => setShowSaveQueryModal(true)}
+                title="Save current query"
               >
                 <SaveIcon className="w-4 h-4" />
               </button>
@@ -1720,7 +1727,8 @@ export default function CollectionView({
         connectionId={connectionId}
         database={database}
         collection={collection}
-        query={parseFilterFromQuery(queryExec.query)}
+        query={activeQueryText}
+        queryMode={queryExec.queryMode}
         onSaved={() => setSavedQueriesRefreshKey((k) => k + 1)}
       />
 
@@ -1731,10 +1739,7 @@ export default function CollectionView({
         connectionId={connectionId}
         database={database}
         collection={collection}
-        onQuerySelected={(savedQuery: { collection: string; query: string }) => {
-          queryExec.setQueryMode('mongo')
-          queryExec.setQuery(buildFullQuery(savedQuery.collection, savedQuery.query))
-        }}
+        onQuerySelected={handleSavedQuerySelected}
         onQueriesChanged={() => setSavedQueriesRefreshKey((k) => k + 1)}
       />
     </div>

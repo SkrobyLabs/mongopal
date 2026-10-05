@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SaveQueryModal, { SaveQueryModalProps, ExistingQuery } from './SaveQueryModal'
 import { NotificationProvider } from './NotificationContext'
@@ -99,4 +99,39 @@ describe('SaveQueryModal', () => {
     const descInput = screen.getByPlaceholderText(/users who logged in/i)
     expect(descInput).toHaveAttribute('maxlength', '500')
   })
+  it.each([
+    ['mongo', '  db.getCollection("users").find({active:true}, {name:1}).sort({name:-1}).limit(20)\n'],
+    ['mongo', 'db.users.aggregate([{ $match: {active: true}}, {$group: {_id:"$team"}}])'],
+    ['sql', "  SELECT name FROM users WHERE active = true ORDER BY name DESC LIMIT 20\n"],
+  ] as const)('saves exact %s editor text and context', async (mode, query) => {
+    const save = vi.mocked(window.go!.main!.App!.SaveQuery!)
+    save.mockImplementation(async input => ({ ...input, id: 'saved', createdAt: '', updatedAt: '' }))
+    const user = userEvent.setup()
+    renderWithProvider(<SaveQueryModal {...defaultProps} query={query} queryMode={mode} />)
+    await user.type(screen.getByLabelText(/name/i), 'Full query')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      query, queryMode: mode, formatVersion: 1,
+      connectionId: 'conn-123', database: 'testdb', collection: 'users',
+    })))
+  })
+
+  it('keeps legacy filter metadata unchanged when renaming', async () => {
+    const save = vi.mocked(window.go!.main!.App!.SaveQuery!)
+    save.mockImplementation(async input => ({ ...input, id: 'legacy', createdAt: '', updatedAt: '' }))
+    const user = userEvent.setup()
+    renderWithProvider(<SaveQueryModal {...defaultProps} existingQuery={{ id: 'legacy', name: 'Old filter' }} />)
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ query: defaultProps.query, formatVersion: undefined, queryMode: undefined }))
+  })
+
+  it('preserves full-text SQL metadata when renaming', async () => {
+    const save = vi.mocked(window.go!.main!.App!.SaveQuery!)
+    save.mockImplementation(async input => ({ ...input, id: 'sql', createdAt: '', updatedAt: '' }))
+    const user = userEvent.setup()
+    renderWithProvider(<SaveQueryModal {...defaultProps} query="SELECT * FROM users" existingQuery={{ id: 'sql', name: 'SQL', queryMode: 'sql', formatVersion: 1 }} />)
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ query: 'SELECT * FROM users', formatVersion: 1, queryMode: 'sql' }))
+  })
+
 })

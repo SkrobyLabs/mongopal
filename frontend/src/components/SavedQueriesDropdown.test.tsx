@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import SavedQueriesDropdown, { SavedQueriesDropdownProps } from './SavedQueriesDropdown'
+import SavedQueriesDropdown, { SavedQueriesDropdownProps, getSavedQueryEditorState } from './SavedQueriesDropdown'
 import { NotificationProvider } from './NotificationContext'
 import { ReactElement } from 'react'
+import type { SavedQuery } from '../types/wails.d'
 
 const renderWithProvider = (ui: ReactElement): ReturnType<typeof render> => {
   return render(<NotificationProvider>{ui}</NotificationProvider>)
@@ -20,6 +21,7 @@ describe('SavedQueriesDropdown', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(window.go!.main!.App!.ListSavedQueries!).mockResolvedValue([])
   })
 
   it('renders the Saved button', () => {
@@ -86,7 +88,7 @@ describe('SavedQueriesDropdown', () => {
     await user.click(button)
 
     await waitFor(() => {
-      expect(screen.getByText('Click to load query into filter')).toBeInTheDocument()
+      expect(screen.getByText('Load into editor, then Run when ready')).toBeInTheDocument()
     })
   })
 
@@ -133,4 +135,21 @@ describe('SavedQueriesDropdown', () => {
       expect(screen.queryByText('Saved Queries')).not.toBeInTheDocument()
     })
   })
+  it.each([
+    { query: '{"active":true}', expected: 'db.getCollection("users").find({"active":true})', mode: 'mongo' as const },
+    { query: '  db.users.find({}).sort({age:-1}).limit(5)\n', formatVersion: 1, queryMode: 'mongo' as const, mode: 'mongo' as const },
+    { query: '  SELECT name FROM users ORDER BY age DESC LIMIT 5\n', formatVersion: 1, queryMode: 'sql' as const, mode: 'sql' as const },
+  ])('loads $mode saved text without executing', async entry => {
+    const saved: SavedQuery = { id: 'saved', name: 'Stored query', connectionId: 'conn-123', database: 'testdb', collection: 'users', createdAt: '', updatedAt: '', ...entry }
+    vi.mocked(window.go!.main!.App!.ListSavedQueries!).mockResolvedValue([saved])
+    const onSelectQuery = vi.fn()
+    const user = userEvent.setup()
+    renderWithProvider(<SavedQueriesDropdown {...defaultProps} onSelectQuery={onSelectQuery} />)
+    await user.click(screen.getByRole('button'))
+    await user.click(await screen.findByRole('button', { name: 'Stored query' }))
+    expect(onSelectQuery).toHaveBeenCalledWith(saved)
+    expect(getSavedQueryEditorState(onSelectQuery.mock.calls[0][0])).toEqual({ text: entry.expected ?? entry.query, mode: entry.mode })
+    expect(window.go!.main!.App!.FindDocuments).not.toHaveBeenCalled()
+  })
+
 })

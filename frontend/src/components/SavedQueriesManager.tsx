@@ -41,14 +41,11 @@ export default function SavedQueriesManager({
   isOpen,
   onClose,
   connectionId,
-  database: _database = '',
-  collection: _collection = '',
+  database = '',
+  collection = '',
   onQuerySelected,
   onQueriesChanged,
 }: SavedQueriesManagerProps): React.ReactElement | null {
-  // Note: _database and _collection are available for future filtering but currently unused
-  void _database
-  void _collection
   const { notify } = useNotification()
   const [queries, setQueries] = useState<SavedQuery[]>([])
   const [loading, setLoading] = useState<boolean>(false)
@@ -167,7 +164,11 @@ export default function SavedQueriesManager({
     onQueriesChanged?.()
   }
 
+  const matchesContext = (query: SavedQuery): boolean =>
+    query.connectionId === connectionId && (!database || query.database === database) && (!collection || query.collection === collection)
+
   const handleSelectQuery = (query: SavedQuery): void => {
+    if (!matchesContext(query)) return
     onQuerySelected?.(query)
     onClose()
   }
@@ -285,8 +286,9 @@ export default function SavedQueriesManager({
                             <div className="flex items-center gap-1 flex-shrink-0">
                               <button
                                 type="button"
-                                className="p-1.5 text-text-muted hover:text-primary hover:bg-surface rounded"
-                                title="Use this query"
+                                className="p-1.5 text-text-muted hover:text-primary hover:bg-surface rounded disabled:opacity-40 disabled:cursor-not-allowed"
+                                disabled={!matchesContext(query)}
+                                title={matchesContext(query) ? 'Use this query' : `Open ${query.database}.${query.collection} to use this query`}
                                 onClick={() => handleSelectQuery(query)}
                               >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -360,6 +362,7 @@ export default function SavedQueriesManager({
           database={editingQuery.database}
           collection={editingQuery.collection}
           query={editingQuery.query}
+          queryMode={editingQuery.queryMode}
           existingQuery={editingQuery}
           onSaved={handleEditSaved}
         />

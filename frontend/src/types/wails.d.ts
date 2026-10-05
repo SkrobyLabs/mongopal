@@ -359,6 +359,9 @@ export interface SavedQuery {
   database: string
   collection: string
   query: string
+  queryMode?: 'mongo' | 'sql'
+  /** Version 1 stores complete editor text; absent means a legacy Mongo filter. */
+  formatVersion?: number
   createdAt: string
   updatedAt: string
 }
@@ -371,6 +374,9 @@ export interface SavedQueryInput {
   database: string
   collection: string
   query: string
+  queryMode?: 'mongo' | 'sql'
+  /** Version 1 stores complete editor text; absent means a legacy Mongo filter. */
+  formatVersion?: number
 }
 
 /**

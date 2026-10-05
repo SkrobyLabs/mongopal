@@ -601,17 +601,20 @@ type ScriptResult struct {
 // Saved Query Types
 // =============================================================================
 
-// SavedQuery represents a saved MongoDB query.
+// SavedQuery represents a saved MongoDB or SQL editor query.
 type SavedQuery struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description,omitempty"`
-	ConnectionID string    `json:"connectionId"`
-	Database     string    `json:"database"`
-	Collection   string    `json:"collection"`
-	Query        string    `json:"query"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database"`
+	Collection   string `json:"collection"`
+	Query        string `json:"query"`
+	QueryMode    string `json:"queryMode,omitempty"`
+	// FormatVersion 1 stores full editor text; zero denotes a legacy MongoDB filter.
+	FormatVersion int       `json:"formatVersion,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // =============================================================================
