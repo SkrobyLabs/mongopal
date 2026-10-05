@@ -209,6 +209,46 @@ describe('Sidebar Search', () => {
     expect(searchInput).toBeInTheDocument()
   })
 
+  it('shows collection loading under each pending database and avoids duplicate requests', async () => {
+    const pending: Record<string, (collections: MockCollection[]) => void> = {}
+    const listCollections = vi.fn((_connection: string, database: string) => new Promise<MockCollection[]>(resolve => {
+      pending[database] = resolve
+    }))
+    window.go!.main!.App!.ListCollections = listCollections
+    const { container } = render(<Sidebar {...defaultProps} />)
+    fireEvent.doubleClick(getTreeItemWithText(container, 'Production Server'))
+    await screen.findByText('myapp_production')
+    const production = getTreeItemWithText(container, 'myapp_production')
+    const staging = getTreeItemWithText(container, 'myapp_staging')
+    fireEvent.click(getTreeToggle(production))
+    fireEvent.click(getTreeToggle(staging))
+
+    expect(within(production.parentElement!).getByRole('status', { name: 'Loading collections for myapp_production' })).toHaveTextContent('Loading collections…')
+    expect(screen.getByRole('status', { name: 'Loading collections for myapp_staging' })).toBeInTheDocument()
+    expect(listCollections).toHaveBeenCalledTimes(2)
+
+    await act(async () => pending.myapp_production([{ name: 'users', count: 10 }]))
+    expect(screen.queryByRole('status', { name: 'Loading collections for myapp_production' })).not.toBeInTheDocument()
+    expect(screen.getByText('users')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Loading collections for myapp_staging' })).toBeInTheDocument()
+    await act(async () => pending.myapp_staging([]))
+    expect(screen.queryByRole('status', { name: 'Loading collections for myapp_staging' })).not.toBeInTheDocument()
+  })
+
+  it('clears collection loading after a failed request', async () => {
+    let rejectRequest!: (error: Error) => void
+    window.go!.main!.App!.ListCollections = vi.fn(() => new Promise<MockCollection[]>((_resolve, reject) => {
+      rejectRequest = reject
+    }))
+    const { container } = render(<Sidebar {...defaultProps} />)
+    fireEvent.doubleClick(getTreeItemWithText(container, 'Production Server'))
+    await screen.findByText('myapp_production')
+    fireEvent.click(getTreeToggle(getTreeItemWithText(container, 'myapp_production')))
+    expect(screen.getByRole('status', { name: 'Loading collections for myapp_production' })).toBeInTheDocument()
+    await act(async () => rejectRequest(new Error('Connection lost')))
+    expect(screen.queryByRole('status', { name: 'Loading collections for myapp_production' })).not.toBeInTheDocument()
+  })
+
   it('filters connections by name when typing in search', () => {
     const { container } = render(<Sidebar {...defaultProps} />)
     const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')

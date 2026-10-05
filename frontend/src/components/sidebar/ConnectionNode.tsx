@@ -1,4 +1,4 @@
-import React, { useState, useEffect, ReactNode } from 'react'
+import React, { useState, useEffect, useRef, ReactNode } from 'react'
 import CSVExportDialog from '../CSVExportDialog'
 import JSONExportDialog from '../JSONExportDialog'
 import { TreeNode } from './TreeNode'
@@ -100,6 +100,8 @@ export function ConnectionNode({
   }
 
   const [_loading, setLoading] = useState(false)
+  const collectionRequests = useRef(new Set<string>())
+  const [loadingCollections, setLoadingCollections] = useState<Set<string>>(new Set())
 
   // Collection export dialog state (for context menu "Export" submenu)
   const [collectionExport, setCollectionExport] = useState<{ db: string; coll: string; format: 'csv' | 'json' } | null>(null)
@@ -143,12 +145,18 @@ export function ConnectionNode({
   const loadCollections = async (dbName: string, forceRefresh = false): Promise<void> => {
     if (!goBindings?.ListCollections) return
     if (!forceRefresh && collectionsMap[`${connection.id}:${dbName}`]) return
+    if (collectionRequests.current.has(dbName)) return
+    collectionRequests.current.add(dbName)
+    setLoadingCollections(new Set(collectionRequests.current))
     try {
       const collections = await goBindings.ListCollections(connection.id, dbName)
       onCollectionsLoaded?.(connection.id, dbName, collections)
     } catch (err) {
       console.error('Failed to load collections:', err)
       onError?.(`Failed to load collections: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      collectionRequests.current.delete(dbName)
+      setLoadingCollections(new Set(collectionRequests.current))
     }
   }
 
@@ -532,6 +540,17 @@ export function ConnectionNode({
               isFavorite={isDbFavorite}
               onToggleFavorite={() => onToggleDatabaseFavorite?.(connection.id, db.name)}
             >
+              {loadingCollections.has(db.name) && (
+                <div
+                  role="status"
+                  aria-label={`Loading collections for ${db.name}`}
+                  className="flex items-center gap-2 py-1.5 text-xs text-text-muted"
+                  style={{ paddingLeft: `${(level + 2) * 12 + 28}px` }}
+                >
+                  <span aria-hidden="true" className="h-3 w-3 rounded-full border-2 border-text-muted border-t-transparent animate-spin" />
+                  Loading collections…
+                </div>
+              )}
               {[...filteredCollections].sort((a, b) => {
                 const aKey = `${connection.id}:${db.name}:${a.name}`
                 const bKey = `${connection.id}:${db.name}:${b.name}`
