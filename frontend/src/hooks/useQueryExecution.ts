@@ -212,6 +212,7 @@ export function useQueryExecution({
   const [queryMode, setQueryMode] = useState<QueryEditorMode>('mongo')
   const [sqlQuery, setSqlQuery] = useState<string>(() => buildDefaultSql(collection))
   const draftHydratedRef = useRef<boolean>(false)
+  const skipInitialResetRef = useRef<boolean>(false)
   const [resultKind, setResultKind] = useState<'find' | 'aggregate' | 'script'>('find')
   const [documents, setDocuments] = useState<MongoDocument[]>([])
   const [loading, setLoading] = useState<boolean>(false)
@@ -341,6 +342,7 @@ export function useQueryExecution({
       if (typeof draft.query === 'string') setQuery(draft.query)
       if (typeof draft.sqlQuery === 'string') setSqlQuery(draft.sqlQuery)
       if (draft.queryMode === 'mongo' || draft.queryMode === 'sql') setQueryMode(draft.queryMode)
+      skipInitialResetRef.current = true
     }
     draftHydratedRef.current = true
   }, [draftStorage, tabId])
@@ -358,6 +360,10 @@ export function useQueryExecution({
   // Reset both editor buffers when collection changes (mode is preserved; the
   // active editor shows its mode's fresh default).
   useEffect(() => {
+    if (skipInitialResetRef.current) {
+      skipInitialResetRef.current = false
+      return
+    }
     setQuery(buildFullQuery(collection, '{}'))
     setSqlQuery(buildDefaultSql(collection))
     setResultKind('find')

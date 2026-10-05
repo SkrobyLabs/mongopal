@@ -7,6 +7,13 @@ import { ConnectionProvider } from './contexts/ConnectionContext'
 import { DebugProvider } from './contexts/DebugContext'
 import { TabProvider } from './contexts/TabContext'
 
+const tabMocks = vi.hoisted(() => ({
+  closeHandler: null as null | (() => Promise<boolean>),
+  clearContentDraft: vi.fn(() => Promise.resolve()),
+  saveContentDraft: vi.fn(() => Promise.resolve()),
+  registerCloseHandler: vi.fn(),
+}))
+
 // =============================================================================
 // Type Definitions for Mocks
 // =============================================================================
@@ -165,9 +172,9 @@ vi.mock('./contexts/TabContext', async () => {
       updateTabDocument: vi.fn(),
       draftsLoaded: true,
       getContentDraft: vi.fn(),
-      saveContentDraft: vi.fn(),
-      clearContentDraft: vi.fn(),
-      registerCloseHandler: vi.fn(() => vi.fn()),
+      saveContentDraft: tabMocks.saveContentDraft,
+      clearContentDraft: tabMocks.clearContentDraft,
+      registerCloseHandler: tabMocks.registerCloseHandler,
       convertViewOnlyToEditable: mockConvertViewOnlyToEditable,
     }),
   }
@@ -186,6 +193,16 @@ describe('DocumentEditView', () => {
     documentId: 'doc123',
     tabId: 'test-tab',
   }
+
+  beforeEach(() => {
+    tabMocks.closeHandler = null
+    tabMocks.clearContentDraft.mockClear()
+    tabMocks.saveContentDraft.mockClear()
+    tabMocks.registerCloseHandler.mockImplementation((_tabId, handler) => {
+      tabMocks.closeHandler = handler as () => Promise<boolean>
+      return vi.fn()
+    })
+  })
 
   describe('rendering', () => {
     it('renders the editor with document content', () => {
@@ -556,6 +573,66 @@ describe('DocumentEditView', () => {
 
       expect(screen.getByText('Document Not Found')).toBeInTheDocument()
       expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+    })
+
+    it('cancels a dirty close without losing the tab', async () => {
+      renderEditor()
+      await changeEditor('{ invalid')
+      let mayClose: boolean | undefined
+      let pending: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })) })
+      mayClose = await pending!
+      expect(mayClose).toBe(false)
+      expect(screen.getByTestId('mock-editor')).toHaveValue('{ invalid')
+    })
+
+    it('discards a dirty close and clears its recovered draft', async () => {
+      renderEditor()
+      await changeEditor('{ invalid')
+      let mayClose: boolean | undefined
+      let pending: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard' })) })
+      mayClose = await pending!
+      expect(mayClose).toBe(true)
+      expect(tabMocks.clearContentDraft).toHaveBeenCalledWith('test-tab')
+    })
+
+    it('shows a recovery error when draft storage fails', async () => {
+      tabMocks.saveContentDraft.mockRejectedValueOnce(new Error('disk full'))
+      renderEditor()
+      await changeEditor('{ invalid')
+
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+        await Promise.resolve()
+      })
+
+      expect(screen.getByText('Draft recovery is unavailable: disk full')).toBeInTheDocument()
+    })
+
+    it('saves before allowing a dirty close', async () => {
+      renderEditor()
+      const content = '{"_id":"doc123","name":"changed"}'
+      await changeEditor(content)
+      let pending: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).slice(-1)[0]) })
+      await pending!
+      expect(mockGo.UpdateDocument).toHaveBeenCalledWith('test-conn', 'testdb', 'users', 'doc123', content)
+    })
+
+    it('keeps the dirty-close prompt open when saving fails', async () => {
+      renderEditor()
+      mockGo.UpdateDocument.mockRejectedValueOnce(new Error('write failed'))
+      await changeEditor('{"_id":"doc123","name":"failed"}')
+      let pending: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).slice(-1)[0]) })
+      expect(screen.getByText('Save changes before closing?')).toBeInTheDocument()
+      await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' }).slice(-1)[0]) })
+      await pending!
     })
 
     it('shows view-only label and make editable control in view mode', () => {

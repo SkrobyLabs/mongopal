@@ -542,6 +542,30 @@ describe('TabContext', () => {
       expect(screen.getByTestId('active-tab')).toHaveTextContent('none')
     })
 
+    it('stops close-all when a dirty-tab handler cancels', async () => {
+      let ctx: TabContextValue
+
+      render(
+        <AllProviders>
+          <TestConsumer onMount={(c) => { ctx = c }} />
+        </AllProviders>
+      )
+
+      act(() => {
+        ctx!.openTab('conn-1', 'testdb', 'users')
+        ctx!.openTab('conn-1', 'testdb', 'orders')
+      })
+      const firstTab = ctx!.tabs[0]
+      ctx!.registerCloseHandler(firstTab.id, vi.fn().mockResolvedValue(false))
+
+      await act(async () => {
+        ctx!.closeAllTabs()
+        await Promise.resolve()
+      })
+
+      expect(screen.getByTestId('tab-count')).toHaveTextContent('2')
+    })
+
     it('keepOnlyConnectionTabs keeps only tabs for specified connection', () => {
       let ctx: TabContextValue
 

@@ -144,6 +144,29 @@ describe('useQueryExecution', () => {
       const { result } = renderHook(() => useQueryExecution(defaultOptions))
       expect(result.current.isRestoredTab).toBe(false)
     })
+
+    it('hydrates query buffers without executing them', async () => {
+      connectionState.connected = true
+      const save = vi.fn().mockResolvedValue(undefined)
+      const get = vi.fn(() => ({
+        query: 'db.users.find({ status: "draft" })',
+        sqlQuery: 'SELECT * FROM users WHERE status = \'draft\'',
+        queryMode: 'sql' as const,
+      }))
+      const find = vi.fn()
+      window.go = { main: { App: { FindDocuments: find } } } as unknown as typeof window.go
+
+      const { result } = renderHook(() => useQueryExecution({
+        ...defaultOptions,
+        restored: true,
+        drafts: { loaded: true, get, save },
+      }))
+
+      await waitFor(() => expect(result.current.queryMode).toBe('sql'))
+      expect(result.current.query).toBe('db.users.find({ status: "draft" })')
+      expect(result.current.sqlQuery).toBe("SELECT * FROM users WHERE status = 'draft'")
+      expect(find).not.toHaveBeenCalled()
+    })
   })
 
   describe('pagination', () => {
