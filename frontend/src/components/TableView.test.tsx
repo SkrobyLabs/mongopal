@@ -508,6 +508,45 @@ describe('TableView Field Masking', () => {
     })
   })
 
+  describe('column menu viewport boundaries', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    const openAtEdge = (height: number): HTMLElement => {
+      const originalRect = HTMLElement.prototype.getBoundingClientRect
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute('aria-label') === 'Column actions') {
+          return { x: 0, y: 0, left: 0, top: 0, right: 220, bottom: height, width: 220, height, toJSON: () => ({}) }
+        }
+        if (this.getAttribute('aria-label') === 'Column actions for name') {
+          const left = window.innerWidth - 24
+          const bottom = window.innerHeight - 16
+          return { x: left, y: bottom - 20, left, top: bottom - 20, right: left + 16, bottom, width: 16, height: 20, toJSON: () => ({}) }
+        }
+        return originalRect.call(this)
+      })
+      render(<TableView {...defaultProps} />)
+      fireEvent.click(screen.getByLabelText('Column actions for name'))
+      return screen.getByRole('menu', { name: 'Column actions' })
+    }
+
+    it('escapes the table scroller and fits above a button near the bottom-right edge', () => {
+      const menu = openAtEdge(240)
+      expect(menu.parentElement).toBe(document.body)
+      expect(parseFloat(menu.style.left) + 220).toBeLessThanOrEqual(window.innerWidth - 8)
+      expect(parseFloat(menu.style.top) + 240).toBeLessThanOrEqual(window.innerHeight - 8)
+      expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(8)
+    })
+
+    it('scrolls a tall menu without dismissing it, but closes on viewport resize', () => {
+      const menu = openAtEdge(window.innerHeight + 100)
+      expect(menu).toHaveStyle({ top: '8px', maxHeight: `${window.innerHeight - 16}px`, overflowY: 'auto' })
+      fireEvent.scroll(menu)
+      expect(menu).toBeInTheDocument()
+      fireEvent.resize(window)
+      expect(screen.queryByRole('menu', { name: 'Column actions' })).not.toBeInTheDocument()
+    })
+  })
+
   describe('integration with freeze columns', () => {
     it('shows both mask and freeze options in context menu', () => {
       render(<TableView {...defaultProps} />)

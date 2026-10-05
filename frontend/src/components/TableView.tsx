@@ -366,6 +366,7 @@ export default function TableView({
   const [contextMenu, setContextMenu] = useState<DocumentContextMenu | null>(null)
   const [documentMenuPlacement, setDocumentMenuPlacement] = useState<MenuPlacement | null>(null)
   const [headerContextMenu, setHeaderContextMenu] = useState<HeaderContextMenu | null>(null)
+  const [headerMenuPlacement, setHeaderMenuPlacement] = useState<MenuPlacement | null>(null)
   const [copiedField, setCopiedField] = useState<'value' | 'json' | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const headerMenuRef = useRef<HTMLDivElement>(null)
@@ -748,6 +749,28 @@ export default function TableView({
     })
   }, [contextMenu, copiedField, readOnly, compareSourceDoc, onCompareSource, onCompareTo])
 
+  useLayoutEffect(() => {
+    if (!headerContextMenu || !headerMenuRef.current) {
+      setHeaderMenuPlacement(null)
+      return
+    }
+
+    const { width, height } = headerMenuRef.current.getBoundingClientRect()
+    const maxLeft = Math.max(MENU_VIEWPORT_MARGIN, window.innerWidth - width - MENU_VIEWPORT_MARGIN)
+    const left = Math.min(Math.max(headerContextMenu.x, MENU_VIEWPORT_MARGIN), maxLeft)
+    let top = Math.max(headerContextMenu.y, MENU_VIEWPORT_MARGIN)
+    let maxHeight: number | undefined
+    if (top + height + MENU_VIEWPORT_MARGIN > window.innerHeight) {
+      if (headerContextMenu.y - height >= MENU_VIEWPORT_MARGIN) {
+        top = headerContextMenu.y - height
+      } else {
+        top = MENU_VIEWPORT_MARGIN
+        maxHeight = Math.max(0, window.innerHeight - MENU_VIEWPORT_MARGIN * 2)
+      }
+    }
+    setHeaderMenuPlacement({ left, top, maxHeight })
+  }, [headerContextMenu])
+
   // Close header context menu on click outside or scroll
   useEffect(() => {
     if (!headerContextMenu) return
@@ -758,7 +781,11 @@ export default function TableView({
       }
     }
 
-    const handleScroll = (): void => setHeaderContextMenu(null)
+    const handleScroll = (e: Event): void => {
+      if (e.target instanceof Node && headerMenuRef.current?.contains(e.target)) return
+      setHeaderContextMenu(null)
+    }
+    const handleResize = (): void => setHeaderContextMenu(null)
     const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
       if (e.key === 'Escape') setHeaderContextMenu(null)
     }
@@ -766,11 +793,13 @@ export default function TableView({
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('scroll', handleScroll, true)
     document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', handleResize)
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('scroll', handleScroll, true)
       document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', handleResize)
     }
   }, [headerContextMenu])
 
@@ -1290,15 +1319,20 @@ export default function TableView({
       )}
 
       {/* Header Context Menu (Column Freeze & Mask) */}
-      {headerContextMenu && (
+      {headerContextMenu && createPortal(
         <div
           ref={headerMenuRef}
           role="menu"
           aria-label="Column actions"
-          className="fixed bg-surface border border-border rounded-lg shadow-xl py-1 z-50 min-w-[180px]"
+          className="fixed bg-surface border border-border rounded-lg shadow-xl py-1 z-50"
           style={{
-            left: headerContextMenu.x,
-            top: headerContextMenu.y,
+            left: headerMenuPlacement?.left ?? headerContextMenu.x,
+            top: headerMenuPlacement?.top ?? headerContextMenu.y,
+            width: 'max-content',
+            minWidth: 'min(180px, calc(100vw - 16px))',
+            maxWidth: 'calc(100vw - 16px)',
+            maxHeight: headerMenuPlacement?.maxHeight,
+            overflowY: headerMenuPlacement?.maxHeight !== undefined ? 'auto' : undefined,
           }}
         >
           <button
@@ -1408,7 +1442,8 @@ export default function TableView({
               )}
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
       </div>
     </div>
