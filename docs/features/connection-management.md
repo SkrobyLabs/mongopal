@@ -12,6 +12,10 @@ proxy, along with driver-level tuning: connection-pool sizing, read preference, 
 concern, network compression, and a custom application name. Connections can be exported
 and imported as encrypted bundles to move between machines or share with teammates.
 
+The first-run screen offers either a connection form or a Paste URI path into that same form.
+Both save and connect in one step. URI validation stays in the form, and save or connection
+failures use credential-safe messages rather than echoing a connection string.
+
 ## Why it exists
 
 Anyone working across several MongoDB deployments needs a safe, organized home for many

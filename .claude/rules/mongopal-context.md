@@ -53,6 +53,7 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 | Left sidebar tree (folders, connections) | `frontend/src/components/Sidebar.tsx` |
 | Tab bar with drag-reorder | `frontend/src/components/TabBar.tsx` |
 | Collection data view with filters | `frontend/src/components/CollectionView.tsx` |
+| Query execution snapshots and draft buffers | `frontend/src/hooks/useQueryExecution.ts` |
 | Document table display | `frontend/src/components/TableView.tsx` |
 | Document editor (Monaco) | `frontend/src/components/DocumentEditView.tsx` |
 | Collection schema analysis | `frontend/src/components/SchemaView.tsx` |
@@ -157,6 +158,15 @@ Both database-level and collection-level operations:
 - Auto-dismiss pauses on hover
 - Notification history drawer (persisted)
 - Actionable error hints with recovery suggestions
+
+### Recoverable workspace state
+- Dirty document and insert tabs use Save/Discard/Cancel before close; closed tabs have bounded reopen history.
+- Query, SQL, and view-mode drafts use the desktop persistence API, never browser-stored connection data.
+- Restored query buffers require an explicit Run and do not replay writes or result datasets.
+
+### Sidebar and query safety
+- Connected-server search loads metadata without connecting saved-but-disconnected servers; selection and range actions operate on rendered visible order.
+- The query editor and displayed result use separate snapshots. Pagination reuses the last successful execution until the edited buffer is explicitly run.
 
 ## Build Commands
 ```bash

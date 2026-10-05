@@ -25,22 +25,25 @@ platform; see [What it is (and isn't)](docs/overview.md).
 ## Key features
 
 - **[Connection management & security](docs/features/connection-management.md)** — organize
-  many connections in folders; credentials encrypted with keys in the OS keyring; SSH, TLS,
-  and proxy support.
+  many connections in folders; start with a form or pasted URI; credentials encrypted with keys
+  in the OS keyring; SSH, TLS, and proxy support.
 - **[Document browsing & editing](docs/features/document-browsing.md)** — table and JSON
-  views, Monaco editor, bulk delete, lossless Extended JSON round-trips.
+  views, server-side sort and value filters, Monaco editor, bulk delete, lossless Extended JSON
+  round-trips.
 - **[Query modes](docs/features/query-modes.md)** — native filter, aggregation pipelines,
-  mongosh scripts, and read-only SQL with live preview.
+  mongosh scripts, and read-only SQL with live preview; results change only when explicitly run.
 - **[AI query assistant](docs/features/ai-query-assistant.md)** — describe a query in plain
   language; schema-only prompts, key kept in the OS keyring, data never sent.
 - **[Schema analysis](docs/features/schema-analysis.md)** — infer field types and
   frequencies by sampling; export as JSON; collection profiling.
 - **[Export & import](docs/features/export-import.md)** — JSON, CSV, and BSON
-  (mongodump/mongorestore) with progress, ETA, pause/resume, dry-run, and archive preview.
+  (mongodump/mongorestore) with retained progress and results, ETA, pause/resume, dry-run, and
+  archive preview.
 - **[Diagnostics & monitoring](docs/features/diagnostics-and-monitoring.md)** — indexes,
   explain plans, collection stats, server info, runtime metrics, and debug logging.
 - **[Workspace, sessions & preferences](docs/features/workspace-and-sessions.md)** —
-  multi-tab UI, session restore, keyboard navigation, notifications, settings, and theming.
+  multi-tab UI, recoverable drafts, connected-server search, keyboard navigation, notifications,
+  settings, and theming.
 
 ## Documentation
 

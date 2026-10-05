@@ -20,6 +20,11 @@ Query history is recorded automatically, and frequently-used queries can be kept
 [saved queries](../glossary.md). For generating a query from a plain-language description,
 see the separate [AI query assistant](ai-query-assistant.md).
 
+The editor buffer and displayed result are deliberately separate. Editing a Mongo or SQL query
+marks it as not run; pagination continues to use the successful query snapshot until the user
+chooses Run. Saved queries preserve their complete editor text, language, and namespace, while
+older filter-only saved queries remain compatible.
+
 ## Why it exists
 
 Different users reach for different tools: shell veterans want mongosh, analysts think in

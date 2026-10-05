@@ -13,6 +13,10 @@ can be dry-run for a preview and conflict-resolution strategy for duplicate keys
 archives can be inspected — database/collection structure and document counts — without
 importing.
 
+Transfer progress and terminal details stay available when an import dialog is hidden. The
+operation manager can reopen the same transfer while it is running or after success, partial
+completion, failure, or cancellation; hiding a dialog does not cancel its work.
+
 ## Why it exists
 
 Everyday data work involves backups, migrations between environments, sharing a snapshot

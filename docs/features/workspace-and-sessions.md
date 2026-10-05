@@ -12,6 +12,16 @@ keyboard-navigable — sidebar tree, tab switching, bulk selection, and query hi
 shortcuts. Notifications collect into a history drawer, with actionable hints suggesting how
 to recover from errors.
 
+The sidebar searches metadata on connected servers even before a database branch has been
+expanded, then reveals matching folder ancestry without connecting other servers. Keyboard and
+range selection follow the rows currently visible, and destructive confirmations name the full
+namespace of every target.
+
+Unfinished document, insert, and query work is recoverable. Closing a dirty editor offers
+save, discard, or cancel, and a bounded closed-tab history supports reopening work. Drafts
+retain editor text, query language, and result-view choice through the desktop's private draft
+storage; restored queries wait for an explicit Run.
+
 A settings surface tailors the experience: query limits and timeouts, editor behavior
 (auto-format, word wrap, line numbers, column freezing), large-document truncation, the AI
 model choice, and appearance — selectable and custom themes plus UI and monospace fonts.
@@ -26,8 +36,8 @@ safety limits against convenience and make long sessions comfortable.
 
 ## Constraints & trade-offs
 
-- Restored tabs remember their query and view, but re-execute against the database on
-  reopen rather than caching stale result sets.
+- Restored tabs retain buffers and view choice but never cache result datasets or replay a
+  query or write automatically.
 - Notification history is retained for review; the visible toast stack is capped and grouped
   to avoid flooding.
 

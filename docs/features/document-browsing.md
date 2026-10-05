@@ -9,8 +9,14 @@ syntax highlighting, formatting, and JSON validation before save; new documents 
 inserted. Two documents can be compared side by side with a visual diff. Multiple documents
 can be selected and acted on in bulk — deleted or exported — and whole collections can be
 cleared or dropped behind confirmation. Table columns size themselves from field names and
-types, and their widths persist per collection. Documents and field values can be copied to
+types, and their widths persist per collection. Column controls expose server-side ascending
+and descending sort plus typed “filter by this value” actions for supported Mongo finds; row
+actions remain available from an overflow control. Documents and field values can be copied to
 the clipboard as Extended JSON.
+
+Empty results say whether the collection has no documents, the executed query found no match,
+or the query failed. A no-match result can clear its current Mongo or SQL filter and explicitly
+run the unfiltered query. Insert and import controls appear only on writable connections.
 
 ## Why it exists
 
@@ -29,6 +35,8 @@ awkward BSON types and let you audit exactly what changed before committing it.
 - Destructive actions (delete, clear, drop) are gated by confirmation and, for connections
   configured that way, a deliberate delay. See [Connection management](connection-management.md).
 - Browsing is page-based rather than an infinite cursor.
+- Table filtering and sorting only rewrite simple Mongo find queries. Unsupported SQL,
+  aggregation, and script modes explain why those table actions are unavailable.
 
 Code entry point: `frontend/src/components/CollectionView.tsx`,
 `frontend/src/components/TableView.tsx`, `frontend/src/components/DocumentEditView.tsx`,
