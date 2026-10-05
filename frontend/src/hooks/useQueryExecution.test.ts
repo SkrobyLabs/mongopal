@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { useQueryExecution } from './useQueryExecution'
+
+const connectionState = vi.hoisted(() => ({ connected: false, readOnly: false }))
 
 // Mock all context hooks that useQueryExecution depends on
 vi.mock('../components/NotificationContext', () => ({
@@ -16,8 +18,8 @@ vi.mock('../components/NotificationContext', () => ({
 
 vi.mock('../components/contexts/ConnectionContext', () => ({
   useConnection: () => ({
-    getConnectionById: vi.fn(() => undefined),
-    activeConnections: [],
+    getConnectionById: vi.fn(() => connectionState.readOnly ? { readOnly: true } : undefined),
+    activeConnections: connectionState.connected ? ['conn-1'] : [],
     connectingIds: new Set(),
     connect: vi.fn(),
     disconnect: vi.fn(),
@@ -77,6 +79,8 @@ describe('useQueryExecution', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    connectionState.connected = false
+    connectionState.readOnly = false
   })
 
   describe('initialization', () => {
@@ -272,4 +276,122 @@ describe('useQueryExecution', () => {
       expect(value).toHaveProperty('getFieldNames')
     })
   })
+  describe('executed query snapshots', () => {
+    const first = 'db.getCollection("users").find({"status":"active"}).sort({"name":1})'
+    const edited = 'db.getCollection("users").find({"status":"pending"})'
+
+    function setup() {
+      connectionState.connected = true
+      const find = vi.fn().mockResolvedValue({ documents: ['{"_id":1}'], total: 200 })
+      const script = vi.fn().mockResolvedValue({ output: '[]', exitCode: 0 })
+      window.go = { main: { App: { FindDocuments: find, ExecuteScriptWithDatabase: script } } } as unknown as typeof window.go
+      const hook = renderHook(() => useQueryExecution({ ...defaultOptions, restored: true }))
+      return { ...hook, find, script }
+    }
+
+    async function runFirst(result: ReturnType<typeof setup>['result']) {
+      act(() => result.current.setQuery(first))
+      await act(() => result.current.executeQuery())
+      act(() => result.current.setIsRestoredTab(false))
+    }
+
+    it('pages the executed filter and sort without running edited text, then resets changed Run once', async () => {
+      const { result, find } = setup()
+      await runFirst(result)
+      expect(result.current.hasUnrunChanges).toBe(false)
+      act(() => result.current.setQuery(edited))
+      expect(result.current.hasUnrunChanges).toBe(true)
+      act(() => result.current.setSkip(50))
+      await waitFor(() => expect(find).toHaveBeenCalledTimes(2))
+      expect(find.mock.calls[1][3]).toBe('{"status":"active"}')
+      expect(find.mock.calls[1][4]).toMatchObject({ skip: 50, sort: '{"name":1}' })
+      expect(result.current.hasUnrunChanges).toBe(true)
+      await act(() => result.current.executeQuery())
+      expect(find).toHaveBeenCalledTimes(3)
+      expect(find.mock.calls[2][3]).toBe('{"status":"pending"}')
+      expect(find.mock.calls[2][4]).toMatchObject({ skip: 0 })
+      expect(result.current.skip).toBe(0)
+      expect(result.current.hasUnrunChanges).toBe(false)
+    })
+
+    it('keeps executed SQL and Mongo modes distinct when paging', async () => {
+      const { result, find } = setup()
+      act(() => {
+        result.current.setQueryMode('sql')
+        result.current.setSqlQuery("SELECT * FROM users WHERE status = 'active' ORDER BY name DESC")
+      })
+      await act(() => result.current.executeQuery())
+      act(() => result.current.setIsRestoredTab(false))
+      act(() => {
+        result.current.setQueryMode('mongo')
+        result.current.setQuery(edited)
+        result.current.setSkip(50)
+      })
+      await waitFor(() => expect(find).toHaveBeenCalledTimes(2))
+      expect(JSON.parse(find.mock.calls[1][3])).toEqual({ status: 'active' })
+      expect(JSON.parse(find.mock.calls[1][4].sort)).toEqual({ name: -1 })
+      expect(find.mock.calls[1][4].skip).toBe(50)
+      expect(result.current.hasUnrunChanges).toBe(true)
+    })
+
+    it('does not replay restored writes or execute an edited write when page size changes', async () => {
+      const { result, find, script } = setup()
+      act(() => result.current.setQuery('db.users.deleteMany({})'))
+      expect(find).not.toHaveBeenCalled()
+      expect(script).not.toHaveBeenCalled()
+      await runFirst(result)
+      act(() => {
+        result.current.setQuery('db.users.deleteMany({})')
+        result.current.setUserLimit(25)
+      })
+      await waitFor(() => expect(find).toHaveBeenCalledTimes(2))
+      expect(find.mock.calls[1][3]).toBe('{"status":"active"}')
+      expect(script).not.toHaveBeenCalled()
+    })
+
+    it('does not replay an executed script on pagination or page-size changes', async () => {
+      const { result, script } = setup()
+      act(() => result.current.setQuery('db.users.insertOne({name:"test"})'))
+      await act(() => result.current.executeQuery())
+      act(() => {
+        result.current.setIsRestoredTab(false)
+        result.current.setUserLimit(25)
+        result.current.setSkip(50)
+      })
+      expect(script).toHaveBeenCalledTimes(1)
+      expect(result.current.resultKind).toBe('script')
+    })
+
+    it('keeps the successful snapshot after a failed or cancelled new Run', async () => {
+      const { result, find } = setup()
+      await runFirst(result)
+      act(() => result.current.setQuery(edited))
+      find.mockRejectedValueOnce(new Error('Query failed'))
+      await act(() => result.current.executeQuery())
+      expect(result.current.hasUnrunChanges).toBe(true)
+      let finish!: (value: unknown) => void
+      find.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      let pending!: Promise<void>
+      act(() => { pending = result.current.executeQuery() })
+      act(() => result.current.cancelQuery())
+      await act(async () => {
+        finish({ documents: ['{"_id":2}'], total: 1 })
+        await pending
+      })
+      expect(result.current.hasUnrunChanges).toBe(true)
+      act(() => result.current.setSkip(50))
+      await waitFor(() => expect(find).toHaveBeenCalledTimes(4))
+      expect(find.mock.calls[3][3]).toBe('{"status":"active"}')
+      expect(result.current.documents).toEqual([{ _id: 1 }])
+    })
+
+    it('retains read-only protection on explicit writes', async () => {
+      connectionState.readOnly = true
+      const { result, script } = setup()
+      act(() => result.current.setQuery('db.users.deleteMany({})'))
+      await act(() => result.current.executeQuery())
+      expect(script).not.toHaveBeenCalled()
+    })
+  })
+
 })

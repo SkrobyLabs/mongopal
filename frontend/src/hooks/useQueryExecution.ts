@@ -44,6 +44,14 @@ const AGGREGATE_SAFETY_LIMIT = 1000
 // Types
 // =============================================================================
 
+interface ExecutedQuery {
+  text: string
+  mode: QueryEditorMode
+  pageable: boolean
+  projection?: string
+  sql?: ReturnType<typeof convertSQL>
+}
+
 export interface UseQueryExecutionOptions {
   /** Connection ID */
   connectionId: string
@@ -66,14 +74,17 @@ export interface UseQueryExecutionReturn {
   setQueryMode: (mode: QueryEditorMode) => void
   sqlQuery: string
   setSqlQuery: (sql: string) => void
-  /** Kind of the last executed result — 'aggregate' disables pagination. */
-  resultKind: 'find' | 'aggregate'
+  /** Kind of the last executed result; only find results support pagination. */
+  resultKind: 'find' | 'aggregate' | 'script'
   documents: MongoDocument[]
   loading: boolean
   error: string | null
   setError: (error: string | null) => void
   totalCount: number
   queryTime: number | null
+
+  /** Editor differs from the query associated with the displayed results. */
+  hasUnrunChanges: boolean
 
   // Pagination
   skip: number
@@ -192,11 +203,20 @@ export function useQueryExecution({
   // whichever the active mode selects.
   const [queryMode, setQueryMode] = useState<QueryEditorMode>('mongo')
   const [sqlQuery, setSqlQuery] = useState<string>(() => buildDefaultSql(collection))
-  const [resultKind, setResultKind] = useState<'find' | 'aggregate'>('find')
+  const [resultKind, setResultKind] = useState<'find' | 'aggregate' | 'script'>('find')
   const [documents, setDocuments] = useState<MongoDocument[]>([])
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const queryIdRef = useRef<number>(0)
+  const [executedQuery, setExecutedQuery] = useState<ExecutedQuery | null>(null)
+  const executedQueryRef = useRef<ExecutedQuery | null>(null)
+  const lastRequestPageRef = useRef<{ skip: number; limit: number } | null>(null)
+  const hasUnrunChanges = executedQuery === null || executedQuery.mode !== queryMode ||
+    executedQuery.text !== (queryMode === 'sql' ? sqlQuery : query)
+  const recordExecutedQuery = (snapshot: ExecutedQuery): void => {
+    executedQueryRef.current = snapshot
+    setExecutedQuery(snapshot)
+  }
 
   // Query history (lives here because executeQuery updates it directly)
   const [queryHistory, setQueryHistory] = useState<QueryHistoryItem[]>(() => loadQueryHistory())
@@ -285,7 +305,7 @@ export function useQueryExecution({
   // Auto-projection info (LDH-03)
   const autoProjectionInfo = useMemo(() => {
     if (!autoProjectionAppliedRef.current || !collectionProfile) return null
-    const queryProj = parseProjectionFromQuery(query)
+    const queryProj = parseProjectionFromQuery(query) || (autoProjectionAppliedRef.current !== 'opted-out' ? autoProjectionAppliedRef.current : '')
     if (!queryProj) return null
     try {
       const fieldCount = Object.keys(JSON.parse(queryProj)).length
@@ -293,7 +313,7 @@ export function useQueryExecution({
     } catch {
       return null
     }
-  }, [query, collectionProfile])
+  }, [query, collectionProfile, executedQuery])
 
   // Show all fields - strip auto-projection from query (LDH-03)
   const handleShowAllFields = useCallback(() => {
@@ -308,7 +328,11 @@ export function useQueryExecution({
     setQuery(buildFullQuery(collection, '{}'))
     setSqlQuery(buildDefaultSql(collection))
     setResultKind('find')
-  }, [collection])
+    executedQueryRef.current = null
+    setExecutedQuery(null)
+    lastRequestPageRef.current = null
+    queryIdRef.current++
+  }, [connectionId, database, collection])
 
   // Detect pagination reset and trigger highlight animation
   useEffect(() => {
@@ -429,16 +453,18 @@ export function useQueryExecution({
   // is read-only by construction (no DML in the grammar) and the Go binding
   // rejects $out/$merge server-side, so isWriteQuery's regex scan (which reads
   // the mongo buffer) does not apply here.
-  const executeSqlQuery = useCallback(async (): Promise<void> => {
+  const executeSqlQuery = useCallback(async (snapshot: ExecutedQuery, requestSkip: number): Promise<void> => {
+    const sqlQuery = snapshot.text
     const currentQueryId = ++queryIdRef.current
     const startTime = performance.now()
     const go = getGo()
 
     const schema = getCachedSchema(connectionId, database, collection)
-    const result = convertSQL(sqlQuery, { getSchema: () => schema })
+    const result = snapshot.sql ?? convertSQL(sqlQuery, { getSchema: () => schema })
 
     if (!result.ok) {
       setError(result.error)
+      setLoading(false)
       setDocuments([])
       setTotal(0)
       setResultKind('find')
@@ -456,7 +482,7 @@ export function useQueryExecution({
       if (result.kind === 'find') {
         if (!go?.FindDocuments) return
         const findResult = await go.FindDocuments(connectionId, database, collection, result.filter, {
-          skip,
+          skip: requestSkip,
           limit: result.limit ?? limit,
           sort: result.sort,
           projection: result.projection,
@@ -503,7 +529,7 @@ export function useQueryExecution({
         } as Parameters<typeof go.AggregateDocuments>[4])
         if (currentQueryId !== queryIdRef.current) return
         setResultKind('aggregate')
-        setSkip(0)
+        snapshot = { ...snapshot, pageable: false }
         if (!aggResult || !aggResult.documents) {
           setDocuments([])
           setTotal(0)
@@ -520,6 +546,7 @@ export function useQueryExecution({
         }
       }
 
+      recordExecutedQuery({ ...snapshot, sql: result })
       const trimmedSql = sqlQuery.trim()
       if (trimmedSql && trimmedSql !== buildDefaultSql(collection)) {
         const newHistory = addToQueryHistoryList(queryHistory, sqlQuery, database, collection, 'sql')
@@ -542,11 +569,9 @@ export function useQueryExecution({
       }
     }
   }, [
-    sqlQuery,
     database,
     collection,
     connectionId,
-    skip,
     limit,
     queryHistory,
     notify,
@@ -555,9 +580,10 @@ export function useQueryExecution({
     mergeFieldNames,
   ])
 
-  const executeQuery = useCallback(async (): Promise<void> => {
-    if (queryMode === 'sql') {
-      return executeSqlQuery()
+  const executeSnapshot = useCallback(async (snapshot: ExecutedQuery, requestSkip: number): Promise<void> => {
+    const query = snapshot.text
+    if (snapshot.mode === 'sql') {
+      return executeSqlQuery(snapshot, requestSkip)
     }
 
     const currentQueryId = ++queryIdRef.current
@@ -631,7 +657,6 @@ export function useQueryExecution({
 
     setLoading(true)
     setError(null)
-    setResultKind('find')
 
     const settings: AppSettings = loadSettings()
     const timeoutMs = settings.queryTimeout ? settings.queryTimeout * 1000 : 0
@@ -660,25 +685,27 @@ export function useQueryExecution({
         const queryLimit = parseLimitFromQuery(query)
 
         // Auto-projection for wide collections (LDH-03)
-        let effectiveProjection = queryProjection || ''
-        if (!queryProjection && !autoProjectionAppliedRef.current) {
+        let effectiveProjection = snapshot.projection ?? queryProjection ?? ''
+        if (snapshot.projection === undefined && !queryProjection && autoProjectionAppliedRef.current !== 'opted-out') {
           const autoProj = buildAutoProjection(activeProfile)
           if (autoProj) {
             effectiveProjection = autoProj
             autoProjectionAppliedRef.current = autoProj
-            setQuery(buildFullQuery(collection, filter, autoProj))
           }
         }
 
         if (go?.FindDocuments) {
           const result = await go.FindDocuments(connectionId, database, collection, filter, {
-            skip,
+            skip: requestSkip,
             limit: queryLimit ?? effectiveLimit,
             sort: querySort,
             projection: effectiveProjection,
           } as Parameters<typeof go.FindDocuments>[4])
           if (currentQueryId !== queryIdRef.current) return
+          snapshot = { ...snapshot, projection: effectiveProjection }
+          setResultKind('find')
           if (!result || !result.documents) {
+            recordExecutedQuery(snapshot)
             setDocuments([])
             setTotal(0)
             setQueryTime(null)
@@ -696,6 +723,7 @@ export function useQueryExecution({
             clientDuration: duration,
           })
           const parsedDocs: MongoDocument[] = result.documents.map((d: string) => JSON.parse(d))
+          recordExecutedQuery(snapshot)
           setDocuments(parsedDocs)
           setTotal(result.total || 0)
           setQueryTime(result.queryTimeMs ?? null)
@@ -734,6 +762,8 @@ export function useQueryExecution({
           if (result.exitCode !== 0 || result.error) {
             throw new Error(result.error || result.output || 'Script execution failed')
           }
+          recordExecutedQuery({ ...snapshot, pageable: false })
+          setResultKind('script')
           const output = result.output.trim()
           const duration = Math.round(performance.now() - startTime)
           if (!output) {
@@ -819,8 +849,6 @@ export function useQueryExecution({
       }
     }
   }, [
-    query,
-    queryMode,
     executeSqlQuery,
     readOnly,
     isWriteQuery,
@@ -829,7 +857,6 @@ export function useQueryExecution({
     database,
     collection,
     connectionId,
-    skip,
     limit,
     queryHistory,
     mergeFieldNames,
@@ -837,10 +864,35 @@ export function useQueryExecution({
     getCollectionProfile,
   ])
 
-  // Load documents on mount and when collection/pagination changes
+  // Only explicit Run reads editor buffers. Page changes use the successful
+  // result snapshot, so an unfinished edit can never become a pagination query.
+  const executeQuery = useCallback(async (): Promise<void> => {
+    const text = queryMode === 'sql' ? sqlQuery : query
+    const previous = executedQueryRef.current
+    const changed = !previous || previous.text !== text || previous.mode !== queryMode
+    const requestSkip = changed ? 0 : skip
+    lastRequestPageRef.current = { skip: requestSkip, limit }
+    if (requestSkip !== skip) setSkip(requestSkip)
+    const snapshot: ExecutedQuery = {
+      text, mode: queryMode, pageable: true,
+      projection: !changed && autoProjectionAppliedRef.current !== 'opted-out' ? previous?.projection : undefined,
+    }
+    return executeSnapshot(snapshot, requestSkip)
+  }, [query, sqlQuery, queryMode, skip, limit, executeSnapshot])
+
   useEffect(() => {
     if (!isConnected || isConnecting || isRestoredTab) return
-    executeQuery()
+    const previousPage = lastRequestPageRef.current
+    if (previousPage?.skip === skip && previousPage.limit === limit) return
+    const snapshot = executedQueryRef.current
+    if (!previousPage) {
+      // Initial connected load (or the explicit activation of a restored tab).
+      void executeQuery()
+    } else if (snapshot?.pageable) {
+      lastRequestPageRef.current = { skip, limit }
+      void executeSnapshot(snapshot, skip)
+    }
+    // Editor changes deliberately do not trigger execution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId, database, collection, skip, limit, isConnected, isConnecting, isRestoredTab])
 
@@ -913,6 +965,7 @@ export function useQueryExecution({
     setQueryMode,
     sqlQuery,
     setSqlQuery,
+    hasUnrunChanges,
     resultKind,
     documents,
     loading,

@@ -852,7 +852,6 @@ export default function CollectionView({
     (mode: 'mongo' | 'sql') => {
       if (mode === queryExec.queryMode) return
       queryExec.setQueryMode(mode)
-      queryExec.setSkip(0)
       const model = editorRef.current?.getModel()
       const monacoEditorApi = (fullMonacoRef.current as { editor?: typeof MonacoEditor })?.editor
       if (model && monacoEditorApi) {
@@ -969,6 +968,11 @@ export default function CollectionView({
                   <PlayIcon className="w-4 h-4" />
                   <span>Run</span>
                 </button>
+              )}
+              {queryExec.hasUnrunChanges && (
+                <span className="text-xs text-warning" role="status" title="Run to update results with the edited query">
+                  Changes not run
+                </span>
               )}
               <button
                 className={`btn btn-secondary flex items-center gap-1.5 ${
@@ -1199,10 +1203,10 @@ export default function CollectionView({
             queryExec.paginationResetHighlight ? 'pagination-reset-highlight' : ''
           } ${viewMode === 'explain' ? 'invisible' : ''}`}
         >
-          {queryExec.resultKind === 'aggregate' ? (
+          {queryExec.resultKind !== 'find' ? (
             <span>
-              Showing first {queryExec.total} group{queryExec.total === 1 ? '' : 's'}
-              {queryExec.total >= queryExec.limit ? ' (more groups may exist)' : ''}
+              Showing {queryExec.total} {queryExec.resultKind === 'aggregate' ? 'group' : 'result'}{queryExec.total === 1 ? '' : 's'}
+              {queryExec.resultKind === 'aggregate' && queryExec.total >= queryExec.limit ? ' (more groups may exist)' : ''}
             </span>
           ) : (
             <>
