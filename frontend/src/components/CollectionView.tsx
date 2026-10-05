@@ -372,7 +372,7 @@ export default function CollectionView({
   const runTableQuery = useCallback((nextQuery: string): void => {
     queryExec.setQuery(nextQuery)
     queryExec.setSkip(0)
-    queueMicrotask(() => { void queryExec.executeQuery() })
+    void queryExec.executeQuery({ text: nextQuery, resetPage: true })
   }, [queryExec])
   const handleTableSort = useCallback((field: string, direction: 1 | -1): void => {
     if (!canMutateTableQuery) return
@@ -1603,10 +1603,13 @@ export default function CollectionView({
                 <button
                   className="btn btn-primary text-sm"
                   onClick={() => {
-                    if (queryExec.queryMode === 'mongo') queryExec.setQuery(buildFullQuery(collection, '{}'))
-                    else queryExec.setSqlQuery(buildDefaultSql(collection))
+                    const query = queryExec.queryMode === 'mongo'
+                      ? buildFullQuery(collection, '{}')
+                      : buildDefaultSql(collection)
+                    if (queryExec.queryMode === 'mongo') queryExec.setQuery(query)
+                    else queryExec.setSqlQuery(query)
                     queryExec.setSkip(0)
-                    queueMicrotask(() => { void queryExec.executeQuery() })
+                    void queryExec.executeQuery({ text: query, resetPage: true })
                   }}
                 >
                   Show all

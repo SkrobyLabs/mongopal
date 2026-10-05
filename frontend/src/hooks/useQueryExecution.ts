@@ -52,6 +52,13 @@ interface ExecutedQuery {
   sql?: ReturnType<typeof convertSQL>
 }
 
+export interface ExecuteQueryOptions {
+  /** Execute this text instead of the current render's editor value. */
+  text?: string
+  /** Reset pagination even when the supplied text matches the last execution. */
+  resetPage?: boolean
+}
+
 export interface UseQueryExecutionOptions {
   /** Connection ID */
   connectionId: string
@@ -109,7 +116,7 @@ export interface UseQueryExecutionReturn {
   adaptiveInfo: string
 
   // Actions
-  executeQuery: () => Promise<void>
+  executeQuery: (options?: ExecuteQueryOptions) => Promise<void>
   cancelQuery: () => void
 
   // Connection state
@@ -944,10 +951,10 @@ export function useQueryExecution({
 
   // Only explicit Run reads editor buffers. Page changes use the successful
   // result snapshot, so an unfinished edit can never become a pagination query.
-  const executeQuery = useCallback(async (): Promise<void> => {
-    const text = queryMode === 'sql' ? sqlQuery : query
+  const executeQuery = useCallback(async (options?: ExecuteQueryOptions): Promise<void> => {
+    const text = options?.text ?? (queryMode === 'sql' ? sqlQuery : query)
     const previous = executedQueryRef.current
-    const changed = !previous || previous.text !== text || previous.mode !== queryMode
+    const changed = options?.resetPage || !previous || previous.text !== text || previous.mode !== queryMode
     const requestSkip = changed ? 0 : skip
     lastRequestPageRef.current = { skip: requestSkip, limit }
     if (requestSkip !== skip) setSkip(requestSkip)

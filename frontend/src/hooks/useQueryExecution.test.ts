@@ -337,6 +337,39 @@ describe('useQueryExecution', () => {
       expect(result.current.hasUnrunChanges).toBe(false)
     })
 
+    it('executes an explicit table action snapshot at page zero', async () => {
+      const { result, find } = setup()
+      const sorted = 'db.getCollection("users").find({"status":"pending"}).sort({"name":-1})'
+
+      act(() => {
+        result.current.setQuery(sorted)
+        result.current.setSkip(50)
+      })
+      await act(() => result.current.executeQuery({ text: sorted, resetPage: true }))
+
+      expect(find).toHaveBeenCalledTimes(1)
+      expect(find.mock.calls[0][3]).toBe('{"status":"pending"}')
+      expect(find.mock.calls[0][4]).toMatchObject({ skip: 0, sort: '{"name":-1}' })
+      expect(result.current.skip).toBe(0)
+    })
+
+    it('executes the supplied SQL Show all snapshot at page zero', async () => {
+      const { result, find } = setup()
+      const showAll = 'SELECT * FROM users'
+
+      act(() => {
+        result.current.setQueryMode('sql')
+        result.current.setSqlQuery(showAll)
+        result.current.setSkip(50)
+      })
+      await act(() => result.current.executeQuery({ text: showAll, resetPage: true }))
+
+      expect(find).toHaveBeenCalledTimes(1)
+      expect(find.mock.calls[0][3]).toBe('{}')
+      expect(find.mock.calls[0][4]).toMatchObject({ skip: 0 })
+      expect(result.current.skip).toBe(0)
+    })
+
     it('keeps executed SQL and Mongo modes distinct when paging', async () => {
       const { result, find } = setup()
       act(() => {
