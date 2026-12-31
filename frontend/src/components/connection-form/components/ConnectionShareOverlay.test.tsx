@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ConnectionShareOverlay from './ConnectionShareOverlay';
+import type { WailsAppBindings } from '../../../types/wails';
 
 // ---------------------------------------------------------------------------
 // Mock Go bindings
@@ -16,7 +17,7 @@ const mockAuthenticateForPasswordReveal = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthenticateForPasswordReveal.mockResolvedValue(undefined);
-  (window as any).go = {
+  window.go = {
     main: {
       App: {
         GetExtendedConnection: mockGetExtendedConnection,
@@ -25,13 +26,13 @@ beforeEach(() => {
         DecryptConnectionImport: mockDecryptConnectionImport,
         SaveExtendedConnection: mockSaveExtendedConnection,
         AuthenticateForPasswordReveal: mockAuthenticateForPasswordReveal,
-      },
+      } as unknown as WailsAppBindings,
     },
   };
 });
 
 afterEach(() => {
-  delete (window as any).go;
+  delete window.go;
 });
 
 // ---------------------------------------------------------------------------
@@ -46,15 +47,19 @@ describe('ConnectionShareOverlay — export mode', () => {
     onClose: vi.fn(),
   };
 
-  it('renders the export title with connection name', () => {
+  it('renders the export title with connection name', async () => {
     mockGetExtendedConnection.mockResolvedValue({ formData: null, mongoUri: 'mongodb://localhost' });
     mockExportEncryptedConnection.mockResolvedValue({ bundle: 'enc-bundle', key: 'dec-key' });
 
     render(<ConnectionShareOverlay {...exportProps} />);
-    expect(screen.getByText('Export "My Server"')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Export Connection' })).toBeInTheDocument();
+    expect(screen.getByText('My Server')).toBeInTheDocument();
+    expect(await screen.findByText('mongodb://localhost')).toBeInTheDocument();
   });
 
-  it('shows loading state then renders URI, bundle, and key', async () => {
+  it('keeps secrets out of previews and copies the encrypted bundle and key separately', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
     const formData = JSON.stringify({
       id: 'conn-123', name: 'My Server',
       connectionType: 'standalone',
@@ -82,16 +87,23 @@ describe('ConnectionShareOverlay — export mode', () => {
     // Loading shown initially
     expect(screen.getByText('Loading connection data...')).toBeTruthy();
 
-    // After loading, shows URI, bundle, key
+    // Previewing the URI must not trigger authenticated export.
+    expect(await screen.findByText('Copy URI')).toBeInTheDocument();
+    expect(mockExportEncryptedConnection).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('s3cret');
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
+    fireEvent.click(screen.getByText('Export Encrypted'));
     await waitFor(() => {
-      expect(screen.getByText('Copy URI')).toBeTruthy();
       expect(screen.getByText('Copy Bundle')).toBeTruthy();
       expect(screen.getByText('Copy Key')).toBeTruthy();
     });
 
-    // Bundle and key text present
     expect(screen.getByText('eyJ2Ijox...')).toBeTruthy();
-    expect(screen.getByText('a1b2c3d4')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('a1b2c3d4');
+    fireEvent.click(screen.getByText('Copy Bundle'));
+    await waitFor(() => expect(writeText).toHaveBeenNthCalledWith(1, 'eyJ2Ijox...'));
+    fireEvent.click(screen.getByText('Copy Key'));
+    await waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, 'a1b2c3d4'));
   });
 
   it('shows error when backend fails', async () => {
@@ -116,16 +128,14 @@ describe('ConnectionShareOverlay — export mode', () => {
     expect(exportProps.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('calls onClose when X button is clicked', () => {
+  it('calls onClose when X button is clicked', async () => {
     mockGetExtendedConnection.mockResolvedValue({ mongoUri: 'mongodb://localhost' });
     mockExportEncryptedConnection.mockResolvedValue({ bundle: 'b', key: 'k' });
 
     render(<ConnectionShareOverlay {...exportProps} />);
 
-    const closeButtons = screen.getAllByRole('button');
-    const xButton = closeButtons.find(b => b.textContent === '✕');
-    expect(xButton).toBeTruthy();
-    fireEvent.click(xButton!);
+    await screen.findByText('Copy URI');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(exportProps.onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -152,6 +162,9 @@ describe('ConnectionShareOverlay — export mode', () => {
     mockExportEncryptedConnection.mockResolvedValue({ bundle: 'b', key: 'k' });
 
     render(<ConnectionShareOverlay {...exportProps} />);
+    await screen.findByText('Copy URI');
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
+    fireEvent.click(screen.getByText('Export Encrypted'));
 
     await waitFor(() => {
       expect(screen.getByText(/Anyone with both the bundle and key/)).toBeTruthy();
@@ -183,12 +196,13 @@ describe('ConnectionShareOverlay — import mode', () => {
 
   it('renders the import title', () => {
     render(<ConnectionShareOverlay {...importProps} />);
-    expect(screen.getByText('Import Connection')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Import Connections' })).toBeInTheDocument();
   });
 
   it('renders URI input and encrypted bundle/key inputs', () => {
     render(<ConnectionShareOverlay {...importProps} />);
     expect(screen.getByPlaceholderText(/paste multiple URIs/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
     expect(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...')).toBeTruthy();
     expect(screen.getByPlaceholderText('Single key, or one per line: Name: key')).toBeTruthy();
   });
@@ -245,6 +259,7 @@ describe('ConnectionShareOverlay — import mode', () => {
 
   it('disables Decrypt & Import when bundle or key is empty', () => {
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
     const btn = screen.getByText('Decrypt & Import');
     expect(btn).toHaveProperty('disabled', true);
 
@@ -257,6 +272,7 @@ describe('ConnectionShareOverlay — import mode', () => {
 
   it('enables Decrypt & Import when both fields are filled', () => {
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
     fireEvent.change(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...'), {
       target: { value: '{"v":1}' },
     });
@@ -268,11 +284,12 @@ describe('ConnectionShareOverlay — import mode', () => {
   });
 
   it('decrypts and imports encrypted bundle', async () => {
-    const connData = { id: 'x', name: 'Decrypted' };
+    const connData = { id: 'x', folderId: 'remote', name: 'Decrypted', mongoUri: 'mongodb://sample' };
     mockDecryptConnectionImport.mockResolvedValue(JSON.stringify(connData));
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...'), {
       target: { value: '  {"v":1}  ' },
@@ -284,7 +301,7 @@ describe('ConnectionShareOverlay — import mode', () => {
 
     await waitFor(() => {
       expect(mockDecryptConnectionImport).toHaveBeenCalledWith('{"v":1}', 'my-key');
-      expect(mockSaveExtendedConnection).toHaveBeenCalledWith(connData);
+      expect(mockSaveExtendedConnection).toHaveBeenCalledWith({ ...connData, id: '', folderId: '' });
       expect(importProps.onImported).toHaveBeenCalledTimes(1);
     });
   });
@@ -293,6 +310,7 @@ describe('ConnectionShareOverlay — import mode', () => {
     mockDecryptConnectionImport.mockRejectedValue(new Error('Invalid key'));
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...'), {
       target: { value: '{"v":1}' },
@@ -312,6 +330,7 @@ describe('ConnectionShareOverlay — import mode', () => {
     mockDecryptConnectionImport.mockRejectedValue(new Error('Bad data'));
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     // Trigger error
     fireEvent.change(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...'), {
@@ -338,10 +357,7 @@ describe('ConnectionShareOverlay — import mode', () => {
 
   it('calls onClose when X button is clicked', () => {
     render(<ConnectionShareOverlay {...importProps} />);
-    const closeButtons = screen.getAllByRole('button');
-    const xButton = closeButtons.find(b => b.textContent === '✕');
-    expect(xButton).toBeTruthy();
-    fireEvent.click(xButton!);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(importProps.onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -472,11 +488,12 @@ describe('ConnectionShareOverlay — import mode', () => {
   it('shows loading state during encrypted import', async () => {
     let resolveImport: () => void;
     mockDecryptConnectionImport.mockReturnValue(
-      new Promise<string>(r => { resolveImport = () => r(JSON.stringify({ id: 'x' })); })
+      new Promise<string>(r => { resolveImport = () => r(JSON.stringify({ id: 'x', name: 'Decrypted', mongoUri: 'mongodb://sample' })); })
     );
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText('Paste a single bundle or a bulk export JSON...'), {
       target: { value: 'bundle' },
@@ -507,11 +524,12 @@ describe('ConnectionShareOverlay — import mode', () => {
     const keys = 'Server A: key-a\nServer B: key-b';
 
     mockDecryptConnectionImport
-      .mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A' }))
-      .mockResolvedValueOnce(JSON.stringify({ id: 'b', name: 'Server B' }));
+      .mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A', mongoUri: 'mongodb://serverA' }))
+      .mockResolvedValueOnce(JSON.stringify({ id: 'b', name: 'Server B', mongoUri: 'mongodb://serverB' }));
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText(/bulk export JSON/), {
       target: { value: bulkBundle },
@@ -542,11 +560,12 @@ describe('ConnectionShareOverlay — import mode', () => {
     const keys = 'Server A: key-a\nServer B: wrong-key';
 
     mockDecryptConnectionImport
-      .mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A' }))
+      .mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A', mongoUri: 'mongodb://serverA' }))
       .mockRejectedValueOnce(new Error('Decryption failed'));
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText(/bulk export JSON/), {
       target: { value: bulkBundle },
@@ -573,10 +592,11 @@ describe('ConnectionShareOverlay — import mode', () => {
     // Only provide key for Server A
     const keys = 'Server A: key-a';
 
-    mockDecryptConnectionImport.mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A' }));
+    mockDecryptConnectionImport.mockResolvedValueOnce(JSON.stringify({ id: 'a', name: 'Server A', mongoUri: 'mongodb://serverA' }));
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText(/bulk export JSON/), {
       target: { value: bulkBundle },
@@ -593,11 +613,12 @@ describe('ConnectionShareOverlay — import mode', () => {
   });
 
   it('single bundle still works with bulk detection (not matching format)', async () => {
-    const connData = { id: 'x', name: 'Decrypted' };
+    const connData = { id: 'x', folderId: 'remote', name: 'Decrypted', mongoUri: 'mongodb://sample' };
     mockDecryptConnectionImport.mockResolvedValue(JSON.stringify(connData));
     mockSaveExtendedConnection.mockResolvedValue(undefined);
 
     render(<ConnectionShareOverlay {...importProps} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Encrypted Bundle' }));
 
     fireEvent.change(screen.getByPlaceholderText(/bulk export JSON/), {
       target: { value: 'single-encrypted-blob' },
@@ -609,7 +630,7 @@ describe('ConnectionShareOverlay — import mode', () => {
 
     await waitFor(() => {
       expect(mockDecryptConnectionImport).toHaveBeenCalledWith('single-encrypted-blob', 'my-key');
-      expect(mockSaveExtendedConnection).toHaveBeenCalledWith(connData);
+      expect(mockSaveExtendedConnection).toHaveBeenCalledWith({ ...connData, id: '', folderId: '' });
       expect(importProps.onImported).toHaveBeenCalledTimes(1);
     });
   });
@@ -710,6 +731,7 @@ describe('ConnectionShareOverlay — bulk-export mode', () => {
     // Uncheck one
     fireEvent.click(screen.getByText('Staging Server'));
     expect(screen.getByText('Export 2')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /Select All/ })).toBePartiallyChecked();
   });
 
   it('exports selected connections as encrypted bundle with single shared key', async () => {
@@ -732,13 +754,17 @@ describe('ConnectionShareOverlay — bulk-export mode', () => {
     });
 
     // Verify the result contains the JSON bundle
-    expect(screen.getByText(/\"version\": 1/)).toBeTruthy();
+    expect(screen.getByText(/"version": 1/)).toBeTruthy();
     expect(mockExportEncryptedConnections).toHaveBeenCalledWith(['c1', 'c2', 'c3']);
 
-    // Verify single decryption key shown
+    // One shared key is available separately, never alongside the bundle in plain text.
     expect(screen.getByText('Decryption Key')).toBeTruthy();
     expect(screen.getByText('Copy Key')).toBeTruthy();
-    expect(screen.getByText('shared-key-abc')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('shared-key-abc');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    fireEvent.click(screen.getByText('Copy Key'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('shared-key-abc'));
   });
 
   it('exports selected connections as URI list with OS auth', async () => {
@@ -902,3 +928,76 @@ describe('ConnectionShareOverlay — bulk-export mode', () => {
     expect(mockExportEncryptedConnections).toHaveBeenCalledWith(['c1', 'c3']);
   });
 });
+
+describe('Connection sharing safeguards', () => {
+  const exportProps = {
+    mode: 'export' as const, connectionId: 'primary', connectionName: 'Production',
+    connectionURI: 'mongodb://private:pass%40word@db.local:27017/a?tls=true&tlsCertificateKeyFilePassword=cert-secret&authMechanismProperties=token&mongopal.ssh.user=root',
+    onClose: vi.fn(), readOnly: true,
+  }
+
+  it('copies a safe URI by default without loading the full connection or prompting for credentials', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    render(<ConnectionShareOverlay {...exportProps} />)
+    expect(screen.getByText(/Read-only applies/)).toBeVisible()
+    expect(screen.getByText('mongodb://db.local:27017/a?tls=true')).toBeVisible()
+    expect(document.body.textContent).not.toMatch(/private:|pass%40word|cert-secret|token|root/)
+    fireEvent.click(screen.getByText('Copy URI'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('mongodb://db.local:27017/a?tls=true'))
+    expect(mockGetExtendedConnection).not.toHaveBeenCalled()
+    expect(mockExportEncryptedConnection).not.toHaveBeenCalled()
+    expect(mockAuthenticateForPasswordReveal).not.toHaveBeenCalled()
+  })
+
+  it('does not retrieve or copy credentials if identity verification fails', async () => {
+    mockAuthenticateForPasswordReveal.mockRejectedValueOnce(new Error('Authentication cancelled'))
+    const writeText = vi.fn()
+    Object.assign(navigator, { clipboard: { writeText } })
+    render(<ConnectionShareOverlay {...exportProps} />)
+    fireEvent.click(screen.getByLabelText('Include credentials'))
+    expect(screen.getByText(/credentials in plain text/)).toBeVisible()
+    fireEvent.click(screen.getByText('Copy URI'))
+    await screen.findByText('Copy failed')
+    expect(mockAuthenticateForPasswordReveal).toHaveBeenCalledOnce()
+    expect(mockGetExtendedConnection).not.toHaveBeenCalled()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('keeps a successful authenticated copy off screen', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    mockGetExtendedConnection.mockResolvedValueOnce({ mongoUri: exportProps.connectionURI })
+    render(<ConnectionShareOverlay {...exportProps} />)
+    fireEvent.click(screen.getByLabelText('Include credentials'))
+    fireEvent.click(screen.getByText('Copy URI'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(exportProps.connectionURI))
+    expect(mockAuthenticateForPasswordReveal).toHaveBeenCalledBefore(mockGetExtendedConnection)
+    expect(document.body.textContent).not.toMatch(/private:|pass%40word|cert-secret|token|root/)
+  })
+
+  it('handles malformed bulk imports safely and avoids saving an invalid connection', async () => {
+    const onImported = vi.fn()
+    render(<ConnectionShareOverlay mode="import" initialFormat="encrypted" onClose={vi.fn()} onImported={onImported} />)
+    fireEvent.change(screen.getByPlaceholderText(/bulk export JSON/), {
+      target: { value: JSON.stringify({ version: 1, connections: [{ name: { secret: 'foo' }, bundle: 'value' }] }) },
+    })
+    fireEvent.change(screen.getByPlaceholderText(/Name: key/), { target: { value: 'secret-key' } })
+    fireEvent.click(screen.getByText('Decrypt & Import'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid connection bundle')
+    expect(mockSaveExtendedConnection).not.toHaveBeenCalled()
+    expect(onImported).not.toHaveBeenCalled()
+  })
+
+  it('reports a partial import and strips service errors containing a URI', async () => {
+    const onImported = vi.fn()
+    mockSaveExtendedConnection.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('mongodb://x:secret@db'))
+    render(<ConnectionShareOverlay mode="import" onClose={vi.fn()} onImported={onImported} />)
+    fireEvent.change(screen.getByPlaceholderText(/paste multiple URIs/), { target: { value: 'mongodb://a\nmongodb://b' } })
+    fireEvent.click(screen.getByText('Import from URI'))
+    await screen.findByText('Imported 1 of 2 connections')
+    expect(onImported).toHaveBeenCalledWith(true)
+    expect(document.body.textContent).not.toContain('secret')
+    expect(screen.getByText('Done')).toBeVisible()
+  })
+})

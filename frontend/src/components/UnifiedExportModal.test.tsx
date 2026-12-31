@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
-import UnifiedExportModal from './UnifiedExportModal'
+import UnifiedExportModal, { type UnifiedExportModalProps } from './UnifiedExportModal'
 
 // Event handlers storage - supports multiple handlers per event
 const eventHandlerMap: Record<string, ((data: unknown) => void)[]> = {}
@@ -72,26 +72,17 @@ afterEach(() => {
   delete (window as unknown as { go?: unknown }).go
 })
 
-interface RenderProps {
-  connectionId?: string
-  connectionName?: string
-  databaseName?: string
-  collectionName?: string
-  onClose?: Mock
-}
-
 const selectSavePath = async (): Promise<void> => {
   const browseButton = screen.getByText('Browse...')
   await act(async () => {
     fireEvent.click(browseButton)
-    await new Promise(resolve => setTimeout(resolve, 10))
   })
   await waitFor(() => {
     expect(screen.getByText('test-export.zip')).toBeInTheDocument()
   })
 }
 
-const renderModal = (props: RenderProps = {}) => {
+const renderModal = (props: Partial<UnifiedExportModalProps> = {}) => {
   const defaultProps = {
     connectionId: 'conn1',
     connectionName: 'Test Connection',
@@ -110,11 +101,13 @@ describe('UnifiedExportModal', () => {
   describe('connection scope (no databaseName)', () => {
     it('should render with Export Databases title', async () => {
       renderModal()
+      await screen.findByText('db1')
       expect(screen.getByText('Export Databases')).toBeInTheDocument()
     })
 
     it('should show connection name in subtitle', async () => {
       renderModal()
+      await screen.findByText('db1')
       expect(screen.getByText('Test Connection')).toBeInTheDocument()
     })
 
@@ -297,11 +290,13 @@ describe('UnifiedExportModal', () => {
   describe('database scope (databaseName present)', () => {
     it('should render with Export Collections title', async () => {
       renderModal({ databaseName: 'testdb' })
+      await screen.findByText('users')
       expect(screen.getByText('Export Collections')).toBeInTheDocument()
     })
 
     it('should show database name in subtitle', async () => {
       renderModal({ databaseName: 'testdb' })
+      await screen.findByText('users')
       expect(screen.getByText('Test Connection / testdb')).toBeInTheDocument()
     })
 
@@ -440,6 +435,7 @@ describe('UnifiedExportModal', () => {
 
     it('should render with Export Collections title', async () => {
       renderModal({ databaseName: 'testdb', collectionName: 'users' })
+      await screen.findByText('users')
       expect(screen.getByText('Export Collections')).toBeInTheDocument()
     })
   })
@@ -522,5 +518,114 @@ describe('UnifiedExportModal', () => {
       fireEvent.click(screen.getByText('Hide'))
       expect(onClose).toHaveBeenCalled()
     })
+  })
+})
+
+describe('Archive export destinations and scope', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+
+  it('writes a single database ZIP to the approved destination without a second native picker', async () => {
+    renderModal({ databaseName: 'testdb', collectionName: 'users' })
+    await screen.findByText('users')
+    await selectSavePath()
+    fireEvent.click(button('Export'))
+    expect(mockExportSelectiveDatabases).toHaveBeenCalledWith('conn1', { testdb: ['users'] }, '/tmp/test-export.zip')
+    expect(mockExportCollections).not.toHaveBeenCalled()
+    expect(mockGetZipSavePath).toHaveBeenCalledOnce()
+  })
+
+  it('expands untouched databases for a mixed ZIP selection without reserving valid MongoDB names', async () => {
+    mockGetDatabasesForExport.mockResolvedValue([
+      { name: '__proto__', sizeOnDisk: 10 }, { name: 'archive', sizeOnDisk: 20 },
+    ])
+    mockGetCollectionsForExport.mockResolvedValueOnce([
+      { name: '__ALL__', count: 2 }, { name: 'omit', count: 1 },
+    ]).mockResolvedValueOnce([{ name: 'history', count: 8 }])
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand __proto__' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'omit' }))
+    expect(screen.getByRole('checkbox', { name: '__proto__' })).toBePartiallyChecked()
+    await selectSavePath()
+    fireEvent.click(button('Export'))
+    await waitFor(() => expect(mockExportSelectiveDatabases).toHaveBeenCalledOnce())
+    const [, selected, destination] = mockExportSelectiveDatabases.mock.calls[0]
+    expect(Object.keys(selected)).toEqual(['__proto__', 'archive'])
+    expect(selected['__proto__']).toEqual(['__ALL__'])
+    expect(selected.archive).toEqual(['history'])
+    expect(destination).toBe('/tmp/test-export.zip')
+    expect(mockExportDatabases).not.toHaveBeenCalled()
+  })
+
+  it('can stop checking a mixed selection without launching a delayed export', async () => {
+    let finish!: (collections: unknown) => void
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand db1' }))
+    fireEvent.click(await screen.findByLabelText('users'))
+    mockGetCollectionsForExport.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await selectSavePath()
+    fireEvent.click(button('Export'))
+    expect(screen.getByText(/Checking selected collections/)).toBeVisible()
+    fireEvent.click(button('Cancel'))
+    await act(async () => finish([{ name: 'users' }]))
+    expect(mockExportSelectiveDatabases).not.toHaveBeenCalled()
+    expect(button('Export')).toBeEnabled()
+  })
+
+  it('does not cancel or complete an archive for another connection or a save picker dismissal', async () => {
+    const onClose = vi.fn()
+    renderModal({ onClose })
+    await screen.findByText('db1')
+    await selectSavePath()
+    fireEvent.click(button('Export'))
+    act(() => {
+      emitEvent('export:complete', { exportId: 'db-other-1743340001000000012', filePath: '/tmp/other.zip' })
+      emitEvent('export:cancelled', null)
+      emitEvent('export:complete', { exportId: 'json-db-users-1', database: 'db', collection: 'users' })
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByText('Overall Progress')).toBeVisible()
+    act(() => emitEvent('export:complete', { exportId: 'db-conn1-1743340001000000013', filePath: '/tmp/test-export.zip' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('disables Escape while hidden and resumes listening when reopened', async () => {
+    const onClose = vi.fn()
+    const modal = (open: boolean) => (
+      <NotificationProvider>
+        <ExportQueueProvider>
+          <UnifiedExportModal connectionId="conn1" connectionName="Test" open={open} onClose={onClose} />
+        </ExportQueueProvider>
+      </NotificationProvider>
+    )
+    const { rerender } = render(modal(true))
+    await screen.findByText('db1')
+    await selectSavePath()
+    fireEvent.click(button('Export'))
+    rerender(modal(false))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    rerender(modal(true))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByRole('alertdialog')).toBeVisible()
+  })
+
+  it('shows the actual new folder for multi-database BSON and omits unsupported Pause', async () => {
+    const dump = vi.fn().mockResolvedValue(undefined)
+    Object.assign(window.go!.main!.App!, {
+      CheckToolAvailability: vi.fn().mockResolvedValue({ mongodump: true, mongodumpVersion: '100.11' }),
+      GetBSONSavePath: vi.fn().mockResolvedValue('/tmp/reports.ARCHIVE'),
+      ExportWithMongodump: dump,
+    })
+    renderModal()
+    await screen.findByText('BSON (mongodump)')
+    fireEvent.click(screen.getByText('Browse...'))
+    expect(await screen.findByText('/tmp/reports')).toBeVisible()
+    expect(screen.getByText(/Choose a new folder name/)).toBeVisible()
+    fireEvent.click(button('Export'))
+    expect(dump).toHaveBeenCalledWith('conn1', {
+      databases: ['db1', 'db2', 'db3'], outputPath: '/tmp/reports.ARCHIVE',
+    })
+    expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
   })
 })

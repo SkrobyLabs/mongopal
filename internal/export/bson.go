@@ -491,66 +491,29 @@ func (s *Service) ExportWithMongodump(connID string, opts types.MongodumpOptions
 
 	// Create cancellable context
 	exportID := fmt.Sprintf("bson-%s-%d", connID, time.Now().UnixNano())
-	exportCtx, exportCancel := context.WithCancel(context.Background())
-	s.state.SetExportCancel(exportID, exportCancel)
-	s.state.ResetExportPause()
-	defer s.state.ClearExportCancel(exportID)
-	defer s.state.ResetExportPause()
+	exportCtx := s.state.StartExport(exportID)
+	defer s.state.FinishExport(exportID)
 
 	totalJobs := len(jobs)
 
-	// Multi-DB: create a directory with one .archive per DB.
-	// Single target: write directly to a single .archive file.
-	multiDB := len(jobs) > 1
-	if multiDB {
-		// Strip any file extension from filePath to use as directory name
-		dirPath := filePath
-		for _, ext := range []string{".archive", ".gz"} {
-			if strings.HasSuffix(strings.ToLower(dirPath), ext) {
-				dirPath = dirPath[:len(dirPath)-len(ext)]
-				break
-			}
-		}
-		filePath = dirPath
-
-		if err := os.MkdirAll(filePath, 0755); err != nil {
-			return fmt.Errorf("failed to create output directory: %w", err)
-		}
-	} else {
-		// Ensure .archive extension for single target
-		if !strings.HasSuffix(strings.ToLower(filePath), ".archive") {
-			filePath += ".archive"
-		}
+	output, err := newDumpOutput(filePath, totalJobs > 1)
+	if err != nil {
+		return err
 	}
-
-	cleanupExport := func() {
-		if multiDB {
-			os.RemoveAll(filePath)
-		} else {
-			os.Remove(filePath)
-		}
-	}
+	defer output.cleanup()
 
 	for jobIdx, job := range jobs {
 		// Check cancellation between jobs
 		select {
 		case <-exportCtx.Done():
-			cleanupExport()
 			s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
 			return fmt.Errorf("export cancelled")
 		default:
 		}
 
-		// Determine the archive file path for this job
-		var archivePath string
-		if multiDB {
-			if job.collection != "" {
-				archivePath = filepath.Join(filePath, job.db+"."+job.collection+".archive")
-			} else {
-				archivePath = filepath.Join(filePath, job.db+".archive")
-			}
-		} else {
-			archivePath = filePath
+		archivePath, err := output.archive(job.db, job.collection)
+		if err != nil {
+			return err
 		}
 
 		// Build args — use --archive=<file> + --gzip for direct file write
@@ -630,7 +593,6 @@ func (s *Service) ExportWithMongodump(connID string, opts types.MongodumpOptions
 		if err != nil {
 			select {
 			case <-exportCtx.Done():
-				cleanupExport()
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
 				return fmt.Errorf("export cancelled")
 			default:
@@ -642,9 +604,16 @@ func (s *Service) ExportWithMongodump(connID string, opts types.MongodumpOptions
 		}
 	}
 
+	if exportCtx.Err() != nil {
+		s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
+		return fmt.Errorf("export cancelled")
+	}
+	if err := output.complete(); err != nil {
+		return err
+	}
 	s.state.EmitEvent("export:complete", map[string]interface{}{
 		"exportId": exportID,
-		"filePath": filePath,
+		"filePath": output.path,
 	})
 	return nil
 }
@@ -655,6 +624,9 @@ func (s *Service) ExportWithMongodump(connID string, opts types.MongodumpOptions
 //   - Directory of BSON files: raw mongodump output (uses --dir)
 //   - .archive: single mongodump archive file (uses --archive=<file> --gzip)
 func (s *Service) ImportWithMongorestore(connID string, opts types.MongorestoreOptions) (*types.ImportResult, error) {
+	if _, err := s.state.GetWriteClient(connID); err != nil {
+		return nil, err
+	}
 	available, toolPath := CheckMongorestoreAvailable()
 	if !available {
 		return nil, fmt.Errorf("mongorestore not found. Install MongoDB Database Tools: %s", toolDownloadURL)
@@ -673,11 +645,11 @@ func (s *Service) ImportWithMongorestore(connID string, opts types.MongorestoreO
 	}
 
 	// Create cancellable context
-	importCtx, importCancel := context.WithCancel(context.Background())
-	s.state.SetImportCancel(importCancel)
-	s.state.ResetImportPause()
-	defer s.state.ClearImportCancel()
-	defer s.state.ResetImportPause()
+	importCtx, err := s.state.StartImport()
+	if err != nil {
+		return nil, err
+	}
+	defer s.state.FinishImport()
 
 	// Detect input type and dispatch
 	info, err := os.Stat(inputPath)

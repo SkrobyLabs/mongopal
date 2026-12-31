@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
 import CollectionExportButton, { CollectionExportButtonProps } from './CollectionExportButton'
@@ -36,29 +37,29 @@ describe('CollectionExportButton', () => {
     expect(screen.getByTitle('Export collection')).toBeInTheDocument()
   })
 
-  it('shows dropdown with CSV and JSON options on click', () => {
+  it('shows dropdown with CSV and JSON options on click', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
 
     expect(screen.getByText('Export as CSV')).toBeInTheDocument()
     expect(screen.getByText('Export as JSON')).toBeInTheDocument()
   })
 
-  it('opens CSV dialog when "Export as CSV" is clicked', () => {
+  it('opens CSV dialog when "Export as CSV" is clicked', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     fireEvent.click(screen.getByText('Export as CSV'))
 
     // CSV dialog should be open — look for its specific content
     expect(screen.getByText('Delimiter')).toBeInTheDocument()
   })
 
-  it('opens JSON dialog when "Export as JSON" is clicked', () => {
+  it('opens JSON dialog when "Export as JSON" is clicked', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     fireEvent.click(screen.getByText('Export as JSON'))
 
     // JSON dialog should be open — look for its specific content
@@ -70,7 +71,7 @@ describe('CollectionExportButton', () => {
   it('closes dropdown on Escape', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     expect(screen.getByText('Export as CSV')).toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'Escape' })
@@ -83,7 +84,7 @@ describe('CollectionExportButton', () => {
   it('closes dropdown on outside click', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     expect(screen.getByText('Export as CSV')).toBeInTheDocument()
 
     fireEvent.mouseDown(document.body)
@@ -109,28 +110,28 @@ describe('CollectionExportButton', () => {
     expect(screen.queryByText('Export as JSON')).not.toBeInTheDocument()
   })
 
-  it('shows collection info in JSON dialog header', () => {
+  it('shows collection info in JSON dialog header', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     fireEvent.click(screen.getByText('Export as JSON'))
 
     expect(screen.getByText('testdb.testcoll')).toBeInTheDocument()
   })
 
-  it('shows JSON format options in dialog', () => {
+  it('shows JSON format options in dialog', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     fireEvent.click(screen.getByText('Export as JSON'))
 
     expect(screen.getByDisplayValue('NDJSON (one document per line)')).toBeInTheDocument()
   })
 
-  it('shows filter option in JSON dialog when filter is present', () => {
+  it('shows filter option in JSON dialog when filter is present', async () => {
     renderWithProviders(<CollectionExportButton {...defaultProps} currentFilter='{"status": "active"}' />)
 
-    fireEvent.click(screen.getByTitle('Export collection'))
+    await userEvent.click(screen.getByTitle('Export collection'))
     fireEvent.click(screen.getByText('Export as JSON'))
 
     expect(screen.getByText('Apply current filter')).toBeInTheDocument()

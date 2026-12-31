@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ExportEncryptedOverlay from './ExportEncryptedOverlay';
 
 describe('ExportEncryptedOverlay', () => {
@@ -24,9 +24,10 @@ describe('ExportEncryptedOverlay', () => {
     expect(screen.getByText(defaultProps.bundle)).toBeTruthy();
   });
 
-  it('renders the decryption key', () => {
+  it('keeps the key out of the preview', () => {
     render(<ExportEncryptedOverlay {...defaultProps} />);
-    expect(screen.getByText(defaultProps.decryptionKey)).toBeTruthy();
+    expect(screen.getByLabelText('Key hidden')).toBeVisible();
+    expect(screen.queryByText(defaultProps.decryptionKey)).toBeNull();
   });
 
   it('renders copy buttons for bundle and key', () => {
@@ -48,11 +49,7 @@ describe('ExportEncryptedOverlay', () => {
 
   it('calls onClose when X button is clicked', () => {
     render(<ExportEncryptedOverlay {...defaultProps} />);
-    // The close button has ✕ character
-    const closeButtons = screen.getAllByRole('button');
-    const xButton = closeButtons.find(b => b.textContent === '✕');
-    expect(xButton).toBeTruthy();
-    fireEvent.click(xButton!);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -63,7 +60,7 @@ describe('ExportEncryptedOverlay', () => {
     render(<ExportEncryptedOverlay {...defaultProps} />);
     fireEvent.click(screen.getByText('Copy Bundle'));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(defaultProps.bundle);
       expect(screen.getByText('Copied!')).toBeTruthy();
     });
@@ -76,7 +73,7 @@ describe('ExportEncryptedOverlay', () => {
     render(<ExportEncryptedOverlay {...defaultProps} />);
     fireEvent.click(screen.getByText('Copy Key'));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(defaultProps.decryptionKey);
       expect(screen.getByText('Copied!')).toBeTruthy();
     });

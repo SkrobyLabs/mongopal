@@ -16,7 +16,7 @@ func (s *Service) DropDatabase(connID, dbName string) error {
 		return err
 	}
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}
@@ -38,7 +38,7 @@ func (s *Service) DropCollection(connID, dbName, collName string) error {
 		return err
 	}
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (s *Service) ClearCollection(connID, dbName, collName string) error {
 		return err
 	}
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}

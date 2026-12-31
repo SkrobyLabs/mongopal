@@ -1,163 +1,168 @@
-import { useEffect } from 'react'
+import { useRef, useState } from 'react'
+import { Keyboard, Search, X } from 'lucide-react'
+import PreferencesDialog from './PreferencesDialog'
 
-/** Props for the CloseIcon component */
-interface CloseIconProps {
-  className?: string
+interface Shortcut {
+  label: string
+  keys: string
+  alternative?: string
+  keywords?: string
 }
 
-const CloseIcon = ({ className = "w-4 h-4" }: CloseIconProps): JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
-
-// Detect OS for correct modifier key display
-const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
-const modKey = isMac ? 'Cmd' : 'Ctrl'
-
-/** A single keyboard shortcut item */
-interface ShortcutItem {
-  /** Array of key combinations (e.g., ['Cmd+S'] or ['Cmd+1', 'Cmd+9'] for ranges) */
-  keys: string[]
-  /** Human-readable description of what the shortcut does */
-  description: string
-}
-
-/** A category grouping related shortcuts */
-interface ShortcutCategory {
-  /** Name of the category (e.g., 'General', 'Tabs') */
+interface ShortcutGroup {
   category: string
-  /** List of shortcuts in this category */
-  items: ShortcutItem[]
+  items: Shortcut[]
 }
 
-const shortcuts: ShortcutCategory[] = [
-  {
-    category: 'General',
-    items: [
-      { keys: [`${modKey}+N`], description: 'New document (insert)' },
-      { keys: [`${modKey}+,`], description: 'Open settings' },
-      { keys: [`${modKey}+?`], description: 'Show keyboard shortcuts' },
-      { keys: ['Escape'], description: 'Close modal / Cancel' },
-    ],
-  },
-  {
-    category: 'Query Editor',
-    items: [
-      { keys: [`${modKey}+Enter`], description: 'Execute query' },
-      { keys: [`${modKey}+F`], description: 'Find in editor' },
-      { keys: [`${modKey}+H`], description: 'Find and replace' },
-    ],
-  },
-  {
-    category: 'Document Editor',
-    items: [
-      { keys: [`${modKey}+S`], description: 'Save document' },
-      { keys: [`${modKey}+Enter`], description: 'Insert document (insert mode)' },
-      { keys: [`${modKey}+F`], description: 'Find in document' },
-    ],
-  },
-  {
-    category: 'Tabs',
-    items: [
-      { keys: [`${modKey}+W`], description: 'Close current tab' },
-      { keys: [`${modKey}+1`, `${modKey}+9`], description: 'Jump to tab by number' },
-      { keys: [`${modKey}+Shift+]`], description: 'Next tab' },
-      { keys: [`${modKey}+Shift+[`], description: 'Previous tab' },
-    ],
-  },
-  {
-    category: 'Navigation',
-    items: [
-      { keys: ['Double-click'], description: 'Open collection in new tab' },
-      { keys: ['Right-click'], description: 'Show context menu' },
-    ],
-  },
-]
+function shortcuts(mac: boolean): ShortcutGroup[] {
+  const mod = mac ? 'Cmd+' : 'Ctrl+'
+  const alt = mac ? 'Option+' : 'Alt+'
+  return [
+    {
+      category: 'General',
+      items: [
+        { label: 'Search explorer', keys: mod + 'K' },
+        { label: 'New document (insert)', keys: mod + 'N' },
+        { label: 'Open settings', keys: mod + ',' },
+        { label: 'Show keyboard shortcuts', keys: mod + '/', alternative: mod + '?' },
+        { label: 'Close dialog or cancel', keys: 'Escape' },
+      ],
+    },
+    {
+      category: 'Query Editor',
+      items: [
+        { label: 'Execute query', keys: mod + 'Enter', keywords: 'run query' },
+        { label: 'Find in editor', keys: mod + 'F' },
+        { label: 'Find and replace', keys: mac ? 'Cmd+Option+F' : 'Ctrl+H' },
+        { label: 'Generate query in Ask AI', keys: mod + 'Enter' },
+      ],
+    },
+    {
+      category: 'Document Editor',
+      items: [
+        { label: 'Save document', keys: mod + 'S' },
+        { label: 'Insert document (insert mode)', keys: mod + 'Enter' },
+        { label: 'Find in document', keys: mod + 'F' },
+      ],
+    },
+    {
+      category: 'Tabs',
+      items: [
+        { label: 'Close current tab', keys: mod + 'W' },
+        { label: 'Close all tabs', keys: mod + 'Shift+W' },
+        { label: 'Jump to tab by number', keys: mod + '1–9' },
+        { label: 'Next tab', keys: mod + 'Shift+]', alternative: mod + alt + '→' },
+        { label: 'Previous tab', keys: mod + 'Shift+[', alternative: mod + alt + '←' },
+        { label: 'Open tab menu', keys: 'Shift+F10' },
+      ],
+    },
+    {
+      category: 'Navigation',
+      items: [
+        { label: 'Move in explorer', keys: '↑', alternative: '↓' },
+        { label: 'Collapse or expand in explorer', keys: '←', alternative: '→' },
+        { label: 'First or last explorer item', keys: 'Home', alternative: 'End' },
+        { label: 'Activate explorer item', keys: 'Enter', alternative: 'Space' },
+        { label: 'Open explorer context menu', keys: 'Shift+F10', alternative: 'Right-click', keywords: 'tree' },
+        { label: 'Open collection in new tab', keys: 'Double-click' },
+      ],
+    },
+    {
+      category: 'Results table',
+      items: [
+        { label: 'Move between rows', keys: '↑', alternative: '↓' },
+        { label: 'First or last row on page', keys: 'Home', alternative: 'End' },
+        { label: 'View document', keys: 'Enter' },
+        { label: 'Select or deselect row', keys: 'Space' },
+        { label: 'Clear selection', keys: 'Escape' },
+        { label: 'Export selected documents', keys: mod + 'E' },
+        { label: 'Review deletion of selected documents', keys: 'Delete', alternative: 'Backspace' },
+      ],
+    },
+    {
+      category: 'Connection form',
+      items: [
+        { label: 'Test connection', keys: mod + 'T' },
+        { label: 'Save connection', keys: mod + 'S' },
+        { label: 'Previous or next section', keys: mod + '[', alternative: mod + ']' },
+      ],
+    },
+  ]
+}
 
-/** Props for the KeyboardShortcuts modal component */
+function normalize(value: string) {
+  return value.toLowerCase().replace(/⌘|command/g, 'cmd ').replace(/⌥/g, 'option ').replace(/⇧/g, 'shift ')
+    .replace(/[+\s]+/g, ' ').trim()
+}
+
+function KeyCaps({ keys }: { keys: string }) {
+  return (
+    <span className="inline-flex gap-1">
+      {keys.split('+').map(key => (
+        <kbd key={key} aria-label={key}>{key === 'Cmd' ? '⌘' : key}</kbd>
+      ))}
+    </span>
+  )
+}
+
 export interface KeyboardShortcutsProps {
-  /** Callback function invoked when the modal should be closed */
   onClose: () => void
 }
 
-export default function KeyboardShortcuts({ onClose }: KeyboardShortcutsProps): JSX.Element {
-  // Handle Escape key to close modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        onClose()
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+export default function KeyboardShortcuts({ onClose }: KeyboardShortcutsProps) {
+  const input = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const mac = navigator.platform.toUpperCase().includes('MAC')
+  const term = normalize(query)
+  const groups = shortcuts(mac).map(({ category, items }) => ({
+    category,
+    items: items.filter(item =>
+      [item.label, category, item.keys, item.alternative, item.keywords].some(value => value && normalize(value).includes(term))),
+  })).filter(group => group.items.length)
+  const count = groups.reduce((total, group) => total + group.items.length, 0)
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-surface-secondary text-text rounded-lg shadow-xl w-full max-w-2xl mx-4 border border-border max-h-[80vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
-          <h2 className="text-lg font-medium text-text">Keyboard Shortcuts</h2>
-          <button
-            className="p-1 rounded hover:bg-surface-hover"
-            onClick={onClose}
-          >
-            <CloseIcon className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Shortcuts Grid */}
-        <div className="flex-1 overflow-y-auto p-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {shortcuts.map((section) => (
-              <div key={section.category}>
-                <h3 className="text-sm font-medium text-primary mb-3">
-                  {section.category}
-                </h3>
-                <div className="space-y-2">
-                  {section.items.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-4 py-1"
-                    >
-                      <span className="text-sm text-text-secondary">
-                        {item.description}
-                      </span>
-                      <div className="flex items-center gap-1 flex-shrink-0">
-                        {item.keys.map((key, keyIdx) => (
-                          <span key={keyIdx} className="flex items-center gap-1">
-                            {keyIdx > 0 && (
-                              <span className="text-text-dim text-xs">to</span>
-                            )}
-                            <kbd className="px-2 py-0.5 bg-surface border border-border rounded text-xs font-mono text-text-light">
-                              {key}
-                            </kbd>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-border bg-surface flex-shrink-0">
-          <p className="text-xs text-text-dim">
-            Press <kbd className="px-1.5 py-0.5 bg-surface border border-border rounded text-xs font-mono">{modKey}+?</kbd> anytime to show this reference
-          </p>
-          <button
-            className="btn btn-primary"
-            onClick={onClose}
-          >
-            Done
-          </button>
-        </div>
+    <PreferencesDialog title="Keyboard Shortcuts" icon={Keyboard} className="shortcuts-dialog" onClose={onClose}
+      footer={(
+        <>
+          <span className="settings-help mr-auto flex items-center gap-2">
+            <KeyCaps keys={mac ? 'Cmd+/' : 'Ctrl+/'} /> Show shortcuts
+          </span>
+          <button className="btn btn-primary" onClick={onClose}>Done</button>
+        </>
+      )}>
+      <div className="shortcuts-search">
+        <Search size={15} />
+        <input className="input" ref={input} data-dialog-initial type="text" aria-label="Find a shortcut"
+          placeholder="Find a shortcut" value={query} onChange={event => setQuery(event.target.value)}
+          autoComplete="off" spellCheck={false} />
+        {query && (
+          <button className="icon-btn" aria-label="Clear search" title="Clear search" onClick={() => {
+            setQuery('')
+            input.current?.focus()
+          }}><X size={14} /></button>
+        )}
+        <span role="status" className="sr-only">{count} {count === 1 ? 'shortcut' : 'shortcuts'}</span>
       </div>
-    </div>
+      <div key={term} className="shortcuts-list" tabIndex={0} role="region" aria-label="Shortcut reference">
+        {!count && <p className="text-center py-8 text-text-muted">No matching shortcuts</p>}
+        {groups.map(group => (
+          <section key={group.category}>
+            <h3 className="eyebrow mb-2">{group.category}</h3>
+            <dl className="settings-group">
+              {group.items.map(item => (
+                <div key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>
+                    <KeyCaps keys={item.keys} />
+                    {item.alternative && <><span className="settings-help">or</span><KeyCaps keys={item.alternative} /></>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+    </PreferencesDialog>
   )
 }

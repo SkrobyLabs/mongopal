@@ -1,60 +1,56 @@
-import type { ConnectionFormData } from '../ConnectionFormTypes';
-import type { ValidationError } from '../ConnectionFormTypes';
-import { FieldWithError } from '../components/FieldWithError';
+import { LockKeyhole, ShieldCheck } from 'lucide-react'
+import type { ConnectionFormData, ValidationError } from '../ConnectionFormTypes'
 
 interface SafetyTabProps {
-  data: ConnectionFormData;
-  errors: ValidationError[];
-  onChange: (updates: Partial<ConnectionFormData>) => void;
+  data: ConnectionFormData
+  errors: ValidationError[]
+  onChange: (updates: Partial<ConnectionFormData>) => void
 }
 
 export function SafetyTab({ data, errors, onChange }: SafetyTabProps) {
-  const getError = (field: string) => errors.find(e => e.field === field && e.severity === 'error')?.message;
-
+  const AccessIcon = data.readOnly ? LockKeyhole : ShieldCheck
+  const error = errors.find(issue => issue.field === 'destructiveDelay')
   return (
-    <div className="space-y-4 p-4">
-      <h3 className="text-base font-semibold text-text mb-4">Destructive Operation Safety</h3>
-      <div className="space-y-4">
-        <FieldWithError
-          label="Delay Before Destructive Operations"
-          error={getError('destructiveDelay')}
-          helpText="Countdown in seconds before drop/delete operations execute"
-          required
-        >
-          <div className="flex items-center gap-4">
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={data.destructiveDelay}
-              onChange={e => onChange({ destructiveDelay: parseInt(e.target.value, 10) })}
-              className="flex-1 accent-primary"
-              id="field-destructiveDelay"
-            />
-            <div className="w-16 px-3 py-2 bg-surface border border-border rounded-md text-text text-center">
-              {data.destructiveDelay}s
-            </div>
-          </div>
-        </FieldWithError>
-
-        <div className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            id="requireDeleteConfirmation"
-            checked={data.requireDeleteConfirmation}
-            onChange={e => onChange({ requireDeleteConfirmation: e.target.checked })}
-            className="mt-1 w-4 h-4 bg-surface border-border rounded focus:ring-2 focus:ring-primary"
-          />
-          <div>
-            <label htmlFor="requireDeleteConfirmation" className="text-sm text-text-secondary block">
-              Require typing "DELETE" to confirm destructive operations
-            </label>
-            <p className="text-xs text-text-dim mt-1">
-              Forces manual confirmation before dropping databases or collections
+    <div className="connection-stack">
+      <div className="connection-section">
+        <div className="connection-permissions">
+          <AccessIcon size={17} className={data.readOnly ? 'text-warning' : 'text-primary'} />
+          <div className="flex-1">
+            <label htmlFor="connection-access" className="font-semibold">Connection access</label>
+            <p className="text-xs text-text-muted">
+              {data.readOnly ? 'MongoPal blocks writes, updates and deletes.' : 'Writes depend on your MongoDB permissions.'}
             </p>
           </div>
+          <select className="input" id="connection-access" value={data.readOnly ? 'read' : 'write'}
+            onChange={event => onChange({ readOnly: event.target.value === 'read' })}>
+            <option value="write">Read and write</option>
+            <option value="read">Read-only</option>
+          </select>
         </div>
       </div>
+      <section className="connection-stack">
+        <h3 className="font-semibold">Destructive Operation Safety</h3>
+        <div className="connection-field">
+          <label htmlFor="field-destructiveDelay">Delay Before Destructive Operations</label>
+          <div className="flex items-center gap-4">
+            <input type="range" min={0} max={10} value={data.destructiveDelay} className="flex-1"
+              id="field-destructiveDelay" aria-valuetext={`${data.destructiveDelay} seconds`}
+              onChange={event => onChange({ destructiveDelay: Number(event.target.value) })} />
+            <output className="connection-seconds" htmlFor="field-destructiveDelay">{data.destructiveDelay}s</output>
+          </div>
+          <p className={error ? 'text-error' : 'text-text-muted'}>
+            {error?.message || 'Set a countdown of up to 10 seconds before confirming a drop or delete.'}
+          </p>
+        </div>
+        <label className="connection-check">
+          <input type="checkbox" id="requireDeleteConfirmation" checked={data.requireDeleteConfirmation}
+            onChange={event => onChange({ requireDeleteConfirmation: event.target.checked })} />
+          <span>
+            Require typing "DELETE" to confirm destructive operations
+            <span className="text-xs text-text-muted block mt-1">Both safeguards apply when dropping databases or collections, clearing collections, or deleting one or more documents on this connection.</span>
+          </span>
+        </label>
+      </section>
     </div>
-  );
+  )
 }

@@ -34,6 +34,12 @@ func (s *Service) ExportDocumentsAsZip(entries []types.DocumentExportEntry, defa
 		filePath += ".zip"
 	}
 
+	release, err := reserveOutput(filePath, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	// Create zip file
 	zipFile, err := os.Create(filePath)
 	if err != nil {

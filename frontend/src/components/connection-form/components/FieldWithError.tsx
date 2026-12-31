@@ -1,39 +1,39 @@
+import { cloneElement, type ReactElement } from 'react'
+import { CircleAlert } from 'lucide-react'
+import type { ValidationError } from '../ConnectionFormTypes'
 
 interface FieldWithErrorProps {
-  label: string;
-  error?: string;
-  warning?: string;
-  required?: boolean;
-  children: React.ReactNode;
-  helpText?: string;
-  id?: string;
+  field: string
+  label: string
+  errors?: ValidationError[]
+  required?: boolean
+  helpText?: string
+  children: ReactElement<{
+    id?: string
+    'aria-invalid'?: boolean
+    'aria-required'?: boolean
+    'aria-describedby'?: string
+  }>
 }
 
-export function FieldWithError({ label, error, warning, required, children, helpText, id }: FieldWithErrorProps) {
+export function FieldWithError({ field, label, errors, required, children, helpText }: FieldWithErrorProps) {
+  const issue = errors?.find(error => error.field === field)
+  const id = `field-${field}`
+  const description = issue?.message || helpText
   return (
-    <div className="space-y-1.5" id={id}>
-      {label && (
-        <label className={`block text-sm font-medium ${required ? 'text-text' : 'text-text-secondary'}`}>
-          {label}
-          {required && <span className="text-error ml-1 font-bold">*</span>}
-        </label>
-      )}
-      {children}
-      {error && (
-        <p className="text-xs text-error flex items-center gap-1">
-          <span className="inline-block w-1 h-1 rounded-full bg-error" />
-          {error}
+    <div className="connection-field">
+      <label htmlFor={id}>{label}{required && <span aria-hidden="true" className="text-error ml-1">*</span>}</label>
+      {cloneElement(children, {
+        id,
+        'aria-required': required,
+        'aria-invalid': issue?.severity === 'error' || undefined,
+        'aria-describedby': description ? `${id}-note` : undefined,
+      })}
+      {description && (
+        <p id={`${id}-note`} className={!issue ? 'text-text-muted' : issue.severity === 'error' ? 'text-error' : 'text-warning'}>
+          {issue && <CircleAlert size={13} />} {description}
         </p>
-      )}
-      {!error && warning && (
-        <p className="text-xs text-yellow-400 flex items-center gap-1">
-          <span className="inline-block w-1 h-1 rounded-full bg-yellow-400" />
-          {warning}
-        </p>
-      )}
-      {!error && !warning && helpText && (
-        <p className="text-xs text-text-dim">{helpText}</p>
       )}
     </div>
-  );
+  )
 }

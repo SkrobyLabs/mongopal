@@ -79,6 +79,7 @@ describe('ActionableError', () => {
       const copyButton = screen.getByTitle('Copy error')
       fireEvent.click(copyButton)
 
+      expect(await screen.findByText('Error copied to clipboard')).toBeInTheDocument()
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Test error message')
     })
   })

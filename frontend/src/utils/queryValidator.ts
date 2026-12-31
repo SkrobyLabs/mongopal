@@ -377,7 +377,7 @@ function checkCommonMistakes(text: string): QueryDiagnostic[] {
 
   // Check for trailing commas before closing brackets
   // Match: , followed by optional whitespace and } or ]
-  const trailingCommaRegex = /,(\s*)([\}\]])/g
+  const trailingCommaRegex = /,(\s*)([}\]])/g
   let match: RegExpExecArray | null
   while ((match = trailingCommaRegex.exec(text)) !== null) {
     const pos = findPosition(text, match.index)
@@ -525,7 +525,7 @@ export function validateQuery(query: unknown): QueryDiagnostic[] {
         const offsetLine = lines.length - 1
         const offsetCol = lines[lines.length - 1].length
 
-        let startLine = op.line + offsetLine
+        const startLine = op.line + offsetLine
         let startCol = op.column
         if (op.line === 1) {
           startCol += offsetCol

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, ChangeEvent } from 'react'
+import { ArrowRight, BookMarked, Check, Copy, Layers, Pencil, Search, Table2, Terminal, Trash2, X } from 'lucide-react'
 import { useNotification } from './NotificationContext'
 import ConfirmDialog from './ConfirmDialog'
 import SaveQueryModal from './SaveQueryModal'
@@ -29,11 +30,6 @@ export interface SavedQueriesManagerProps {
   onQueriesChanged?: () => void
 }
 
-/** Grouped queries by key (collection or database path) */
-interface GroupedQueries {
-  [key: string]: SavedQuery[]
-}
-
 /**
  * Modal for managing all saved queries (list, edit, delete).
  */
@@ -51,6 +47,8 @@ export default function SavedQueriesManager({
   const [loading, setLoading] = useState<boolean>(false)
   const [filter, setFilter] = useState<string>('')
   const [groupBy, setGroupBy] = useState<GroupByOption>('collection')
+
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   // Edit modal state
   const [editingQuery, setEditingQuery] = useState<SavedQuery | null>(null)
@@ -81,6 +79,8 @@ export default function SavedQueriesManager({
 
   useEffect(() => {
     if (isOpen) {
+      setSelectedId(null)
+      setFilter('')
       fetchQueries()
     }
   }, [isOpen, fetchQueries])
@@ -98,36 +98,18 @@ export default function SavedQueriesManager({
     )
   })
 
-  // Group queries
-  const groupedQueries: GroupedQueries = (() => {
-    if (groupBy === 'none') {
-      return { All: filteredQueries }
-    }
-
-    const groups: GroupedQueries = {}
-    filteredQueries.forEach((q) => {
-      const key = groupBy === 'database'
-        ? q.database
-        : `${q.database}.${q.collection}`
-      if (!groups[key]) {
-        groups[key] = []
-      }
-      groups[key].push(q)
-    })
-
-    // Sort groups by key
-    const sortedGroups: GroupedQueries = {}
-    Object.keys(groups)
-      .sort()
-      .forEach((key) => {
-        sortedGroups[key] = groups[key]
-      })
-
-    return sortedGroups
-  })()
+  // A database name may be an inherited JS property such as "constructor".
+  const groups = new Map<string, SavedQuery[]>()
+  for (const query of filteredQueries) {
+    const key = groupBy === 'none' ? '' : groupBy === 'database' ? query.database : `${query.database}.${query.collection}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(query)
+  }
+  const groupedQueries = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
+  const selected = filteredQueries.find(query => query.id === selectedId) ?? groupedQueries[0]?.[1][0]
 
   const handleDelete = async (): Promise<void> => {
-    if (!queryToDelete) return
+    if (!queryToDelete || deleting) return
 
     setDeleting(true)
     try {
@@ -150,7 +132,7 @@ export default function SavedQueriesManager({
     try {
       await navigator.clipboard.writeText(query.query)
       notify.success('Query copied to clipboard')
-    } catch (err) {
+    } catch {
       notify.error('Failed to copy query')
     }
   }
@@ -185,171 +167,125 @@ export default function SavedQueriesManager({
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-        <div className="bg-surface text-text border border-border rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col">
-          {/* Header */}
-          <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-            <h3 className="text-lg font-medium text-text">
-              Saved Queries
-            </h3>
-            <button
-              type="button"
-              className="text-text-muted hover:text-text-light"
-              onClick={onClose}
-            >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
-          {/* Toolbar */}
-          <div className="px-4 py-2 border-b border-border flex items-center gap-3">
-            <input
-              type="text"
-              className="input !w-auto flex-1 text-sm"
-              placeholder="Search queries..."
-              value={filter}
-              onChange={handleFilterChange}
-              autoComplete="off"
-            />
-            <select
-              className="input text-sm"
-              value={groupBy}
-              onChange={handleGroupByChange}
-            >
+      <div className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-5">
+        <div className="dialog-panel w-full max-w-[640px] max-h-full flex flex-col" role="dialog"
+          aria-modal="true" aria-label="Manage saved queries"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !editingQuery && !queryToDelete) {
+              event.stopPropagation()
+              onClose()
+            }
+          }}>
+          <header className="dialog-header">
+            <span className="dialog-mark"><BookMarked size={16} /></span>
+            <h3 className="dialog-title">Manage saved queries</h3>
+            <span className="text-xs text-text-muted">{queries.length} saved {queries.length === 1 ? 'query' : 'queries'}</span>
+            <button className="icon-btn ml-auto" onClick={onClose} title="Close" aria-label="Close"><X size={16} /></button>
+          </header>
+          <div className="px-5 pt-4 pb-3 flex items-center gap-3">
+            <div className="query-search flex-1">
+              <Search size={15} />
+              <input
+                type="text"
+                className="input"
+                placeholder="Search queries..."
+                aria-label="Search saved queries"
+                data-dialog-initial
+                value={filter}
+                onChange={handleFilterChange}
+                autoComplete="off"
+              />
+            </div>
+            <select aria-label="Group saved queries" className="input !w-auto" value={groupBy} onChange={handleGroupByChange}>
               <option value="collection">Group by Collection</option>
               <option value="database">Group by Database</option>
               <option value="none">No Grouping</option>
             </select>
           </div>
-
-          {/* Content */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="mx-5 overflow-y-auto min-h-[72px] max-h-[38vh]" aria-label="Saved queries">
             {loading ? (
-              <div className="py-12 text-center text-text-dim">
-                Loading...
-              </div>
+              <div className="py-8 text-center text-text-muted" role="status">Loading...</div>
             ) : queries.length === 0 ? (
-              <div className="py-12 text-center text-text-dim">
-                <svg
-                  className="w-12 h-12 mx-auto mb-3 text-text-dim"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.5}
-                    d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"
-                  />
-                </svg>
+              <div className="py-8 text-center text-text-muted">
                 <p>No saved queries yet</p>
-                <p className="text-sm text-text-dim mt-1">
-                  Save a query from the collection view to see it here
-                </p>
+                <p className="mt-1 text-xs">Save a query from the collection view to see it here</p>
               </div>
             ) : filteredQueries.length === 0 ? (
-              <div className="py-12 text-center text-text-dim">
-                No queries match your search
-              </div>
+              <div className="py-8 text-center text-text-muted">No queries match your search</div>
             ) : (
-              <div className="p-4 space-y-4">
-                {Object.entries(groupedQueries).map(([groupName, groupQueries]) => (
-                  <div key={groupName}>
+              <div className="space-y-4">
+                {groupedQueries.map(([name, items]) => (
+                  <section key={name}>
                     {groupBy !== 'none' && (
-                      <h4 className="text-sm font-medium text-text-muted mb-2 px-1">
-                        {groupName}
+                      <h4 className="mb-2 flex items-center gap-2 text-xs text-text-muted">
+                        <Layers size={14} className="shrink-0" />
+                        <span className="break-all">{name}</span>
                       </h4>
                     )}
-                    <div className="space-y-2">
-                      {groupQueries.map((query) => (
-                        <div
-                          key={query.id}
-                          className="bg-background border border-border rounded-lg p-3 hover:border-border-light transition-colors"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex-1 min-w-0">
-                              <h5 className="text-sm font-medium text-text-light truncate">
-                                {query.name}
-                              </h5>
-                              {query.description && (
-                                <p className="text-xs text-text-dim mt-0.5 line-clamp-2">
-                                  {query.description}
-                                </p>
-                              )}
-                              <pre className="mt-2 text-xs text-text-muted font-mono bg-surface rounded p-2 overflow-auto max-h-20">
-                                {query.query}
-                              </pre>
-                            </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              <button
-                                type="button"
-                                className="p-1.5 text-text-muted hover:text-primary hover:bg-surface rounded disabled:opacity-40 disabled:cursor-not-allowed"
-                                disabled={!matchesContext(query)}
-                                title={matchesContext(query) ? 'Use this query' : `Open ${query.database}.${query.collection} to use this query`}
-                                onClick={() => handleSelectQuery(query)}
-                              >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                </svg>
-                              </button>
-                              <button
-                                type="button"
-                                className="p-1.5 text-text-muted hover:text-text-light hover:bg-surface rounded"
-                                title="Copy query"
-                                onClick={() => handleCopyQuery(query)}
-                              >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
-                                </svg>
-                              </button>
-                              <button
-                                type="button"
-                                className="p-1.5 text-text-muted hover:text-text-light hover:bg-surface rounded"
-                                title="Edit query"
-                                onClick={() => setEditingQuery(query)}
-                              >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                                </svg>
-                              </button>
-                              <button
-                                type="button"
-                                className="p-1.5 text-text-muted hover:text-error hover:bg-surface rounded"
-                                title="Delete query"
-                                onClick={() => setQueryToDelete(query)}
-                              >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                </svg>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
+                    <div className="border border-border rounded-lg overflow-hidden divide-y divide-border">
+                      {items.map(query => {
+                        const isSql = query.queryMode === 'sql'
+                        const Icon = isSql ? Table2 : Terminal
+                        return (
+                          <button
+                            key={query.id}
+                            className="query-saved-row"
+                            aria-pressed={selected?.id === query.id}
+                            title={query.name}
+                            onClick={() => setSelectedId(query.id)}
+                            onDoubleClick={() => handleSelectQuery(query)}
+                          >
+                            <Icon size={15} className="shrink-0" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{query.name}</span>
+                              {groupBy !== 'collection' && <span className="block truncate text-text-muted text-xs">{query.database}.{query.collection}</span>}
+                            </span>
+                            <span className="text-xs text-text-muted">{isSql ? 'SQL' : 'MongoDB'}</span>
+                            {selected?.id === query.id && <Check size={15} />}
+                          </button>
+                        )
+                      })}
                     </div>
-                  </div>
+                  </section>
                 ))}
               </div>
             )}
           </div>
-
-          {/* Footer */}
-          <div className="px-4 py-3 border-t border-border flex items-center justify-between">
-            <span className="text-sm text-text-dim">
-              {queries.length} saved {queries.length === 1 ? 'query' : 'queries'}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={onClose}
-            >
-              Close
-            </button>
-          </div>
+          {!loading && selected && (
+            <div className="px-5 pt-3 overflow-y-auto max-h-[32vh]">
+              <div className="flex items-center justify-between mb-2 gap-2">
+                <h4 className="font-medium">Query preview</h4>
+                <button type="button" className="btn btn-ghost" title="Copy query" onClick={() => handleCopyQuery(selected)}>
+                  <Copy size={14} /> Copy
+                </button>
+              </div>
+              {selected.description && <p className="text-text-muted mb-2 break-words select-text">{selected.description}</p>}
+              <pre className="query-code">{selected.query}</pre>
+              {!matchesContext(selected) && (
+                <p className="mt-2 text-xs text-text-muted break-all">Open {selected.database}.{selected.collection} to use this query.</p>
+              )}
+            </div>
+          )}
+          <footer className="dialog-footer mt-4">
+            {selected && !loading ? (
+              <>
+                <button className="btn btn-ghost mr-auto !text-error" title="Delete query" onClick={() => setQueryToDelete(selected)}>
+                  <Trash2 size={15} /> Delete
+                </button>
+                <button className="btn btn-secondary" title="Edit query" onClick={() => setEditingQuery(selected)}>
+                  <Pencil size={15} /> Edit
+                </button>
+                <button
+                  className="btn btn-primary"
+                  disabled={!matchesContext(selected)}
+                  title={matchesContext(selected) ? 'Use this query' : `Open ${selected.database}.${selected.collection} to use this query`}
+                  onClick={() => handleSelectQuery(selected)}
+                >
+                  <ArrowRight size={15} /> Load query
+                </button>
+              </>
+            ) : <button className="btn btn-secondary" onClick={onClose}>Close</button>}
+          </footer>
         </div>
       </div>
 
@@ -371,11 +307,11 @@ export default function SavedQueriesManager({
       <ConfirmDialog
         open={!!queryToDelete}
         title="Delete Saved Query"
-        message={`Are you sure you want to delete "${queryToDelete?.name}"? This action cannot be undone.`}
+        message={`Delete "${queryToDelete?.name}" from saved queries for ${queryToDelete?.database}.${queryToDelete?.collection}? This action cannot be undone.`}
         confirmLabel={deleting ? 'Deleting...' : 'Delete'}
         danger={true}
         onConfirm={handleDelete}
-        onCancel={() => setQueryToDelete(null)}
+        onCancel={() => !deleting && setQueryToDelete(null)}
       />
     </>
   )

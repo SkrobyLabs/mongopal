@@ -16,14 +16,16 @@ type Folder struct {
 
 // SavedConnection represents a saved MongoDB connection.
 type SavedConnection struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	FolderID       string    `json:"folderId,omitempty"`
-	URI            string    `json:"uri"`
-	Color          string    `json:"color"`
-	ReadOnly       bool      `json:"readOnly"`
-	CreatedAt      time.Time `json:"createdAt"`
-	LastAccessedAt time.Time `json:"lastAccessedAt,omitempty"`
+	DestructiveDelay          int       `json:"destructiveDelay"`
+	RequireDeleteConfirmation bool      `json:"requireDeleteConfirmation"`
+	ID                        string    `json:"id"`
+	Name                      string    `json:"name"`
+	FolderID                  string    `json:"folderId,omitempty"`
+	URI                       string    `json:"uri"`
+	Color                     string    `json:"color"`
+	ReadOnly                  bool      `json:"readOnly"`
+	CreatedAt                 time.Time `json:"createdAt"`
+	LastAccessedAt            time.Time `json:"lastAccessedAt,omitempty"`
 }
 
 // ExtendedConnection contains all connection data including sensitive credentials.
@@ -51,12 +53,12 @@ type ExtendedConnection struct {
 	SSHPassphrase string `json:"sshPassphrase,omitempty"` // Stored encrypted
 
 	// TLS/SSL configuration (F074)
-	TLSEnabled        bool   `json:"tlsEnabled"`
-	TLSInsecure       bool   `json:"tlsInsecure"` // Allow invalid certificates
-	TLSCAFile         string `json:"tlsCAFile,omitempty"`   // CA certificate content (~2KB)
-	TLSCertFile       string `json:"tlsCertFile,omitempty"` // Client certificate content
-	TLSKeyFile        string `json:"tlsKeyFile,omitempty"`  // Client key content
-	TLSKeyPassword    string `json:"tlsKeyPassword,omitempty"` // Client key password
+	TLSEnabled     bool   `json:"tlsEnabled"`
+	TLSInsecure    bool   `json:"tlsInsecure"`              // Allow invalid certificates
+	TLSCAFile      string `json:"tlsCAFile,omitempty"`      // CA certificate content (~2KB)
+	TLSCertFile    string `json:"tlsCertFile,omitempty"`    // Client certificate content
+	TLSKeyFile     string `json:"tlsKeyFile,omitempty"`     // Client key content
+	TLSKeyPassword string `json:"tlsKeyPassword,omitempty"` // Client key password
 
 	// SOCKS5 proxy configuration (F074)
 	SOCKS5Enabled  bool   `json:"socks5Enabled"`
@@ -79,14 +81,16 @@ type ExtendedConnection struct {
 // ToSavedConnection converts ExtendedConnection to SavedConnection (for compatibility).
 func (e *ExtendedConnection) ToSavedConnection() SavedConnection {
 	return SavedConnection{
-		ID:             e.ID,
-		Name:           e.Name,
-		FolderID:       e.FolderID,
-		URI:            e.MongoURI,
-		Color:          e.Color,
-		ReadOnly:       e.ReadOnly,
-		CreatedAt:      e.CreatedAt,
-		LastAccessedAt: e.LastAccessedAt,
+		DestructiveDelay:          e.DestructiveDelay,
+		RequireDeleteConfirmation: e.RequireDeleteConfirmation,
+		ID:                        e.ID,
+		Name:                      e.Name,
+		FolderID:                  e.FolderID,
+		URI:                       e.MongoURI,
+		Color:                     e.Color,
+		ReadOnly:                  e.ReadOnly,
+		CreatedAt:                 e.CreatedAt,
+		LastAccessedAt:            e.LastAccessedAt,
 	}
 }
 
@@ -202,22 +206,30 @@ type CollectionInfo struct {
 
 // IndexInfo describes a MongoDB index.
 type IndexInfo struct {
-	Name       string         `json:"name"`
-	Keys       map[string]int `json:"keys"`
-	Unique     bool           `json:"unique"`
-	Sparse     bool           `json:"sparse"`
-	TTL        int64          `json:"ttl,omitempty"`        // TTL in seconds, 0 if not a TTL index
-	Size       int64          `json:"size"`                 // Index size in bytes
-	UsageCount int64          `json:"usageCount,omitempty"` // Number of operations that used this index
+	Name                    string            `json:"name"`
+	Keys                    map[string]int    `json:"keys"`
+	KeyOrder                []string          `json:"keyOrder,omitempty"` // BSON field order matters for compound indexes.
+	KeyTypes                map[string]string `json:"keyTypes,omitempty"` // Non-numeric keys, e.g. text and hashed.
+	Unique                  bool              `json:"unique"`
+	Sparse                  bool              `json:"sparse"`
+	TTL                     int64             `json:"ttl,omitempty"`    // Seconds after the indexed date.
+	HasTTL                  bool              `json:"hasTTL,omitempty"` // An existing TTL index can have a zero expiration interval.
+	Version                 int               `json:"version,omitempty"`
+	PartialFilterExpression map[string]any    `json:"partialFilterExpression,omitempty"`
+	Size                    int64             `json:"size"` // Index size in bytes
+	SizeUnavailable         bool              `json:"sizeUnavailable,omitempty"`
+	UsageCount              int64             `json:"usageCount,omitempty"` // Number of operations that used this index
+	UsageAvailable          bool              `json:"usageAvailable,omitempty"`
 }
 
 // IndexOptions specifies options for creating an index.
 type IndexOptions struct {
-	Unique             bool   `json:"unique"`
-	Sparse             bool   `json:"sparse"`
-	Background         bool   `json:"background"`
-	ExpireAfterSeconds int64  `json:"expireAfterSeconds,omitempty"` // TTL in seconds
-	Name               string `json:"name,omitempty"`               // Custom index name
+	KeyOrder           []string `json:"keyOrder,omitempty"` // Field order for compound keys.
+	Unique             bool     `json:"unique"`
+	Sparse             bool     `json:"sparse"`
+	Background         bool     `json:"background"`
+	ExpireAfterSeconds int64    `json:"expireAfterSeconds,omitempty"` // TTL in seconds
+	Name               string   `json:"name,omitempty"`               // Custom index name
 }
 
 // CollectionExportInfo provides collection info for the export modal.
@@ -243,11 +255,11 @@ type CollectionStats struct {
 // used for pre-query health checks and adaptive behavior.
 type CollectionProfile struct {
 	AvgDocSizeBytes int64    `json:"avgDocSizeBytes"` // Average document size from collStats
-	DocCount        int64    `json:"docCount"`         // Total documents
-	FieldCount      int      `json:"fieldCount"`       // Top-level field count from quick schema sample
-	TotalFieldPaths int      `json:"totalFieldPaths"`  // Total field paths including nested
-	MaxNestingDepth int      `json:"maxNestingDepth"`  // Deepest nesting level found
-	TopFields       []string `json:"topFields"`        // Top-level field names from sample (for auto-projection)
+	DocCount        int64    `json:"docCount"`        // Total documents
+	FieldCount      int      `json:"fieldCount"`      // Top-level field count from quick schema sample
+	TotalFieldPaths int      `json:"totalFieldPaths"` // Total field paths including nested
+	MaxNestingDepth int      `json:"maxNestingDepth"` // Deepest nesting level found
+	TopFields       []string `json:"topFields"`       // Top-level field names from sample (for auto-projection)
 }
 
 // =============================================================================
@@ -403,6 +415,7 @@ type DatabaseImportResult struct {
 // ImportResult contains the result of an import operation.
 type ImportResult struct {
 	Databases           []DatabaseImportResult `json:"databases"`
+	Cancelled           bool                   `json:"cancelled,omitempty"`
 	DocumentsInserted   int64                  `json:"documentsInserted"`
 	DocumentsSkipped    int64                  `json:"documentsSkipped"`
 	DocumentsFailed     int64                  `json:"documentsFailed,omitempty"`     // Docs that failed to restore
@@ -413,6 +426,7 @@ type ImportResult struct {
 
 // ImportErrorResult contains partial results and error details when an import fails.
 type ImportErrorResult struct {
+	ErrorID            string       `json:"errorId,omitempty"`            // Correlates a failed call with its event
 	Error              string       `json:"error"`                        // The error message
 	PartialResult      ImportResult `json:"partialResult"`                // What was imported before failure
 	FailedDatabase     string       `json:"failedDatabase,omitempty"`     // Database where failure occurred
@@ -623,18 +637,18 @@ type SavedQuery struct {
 
 // ThemeColors defines the 27 color tokens that constitute a theme.
 type ThemeColors struct {
-	Background   string `json:"background"`
-	Surface      string `json:"surface"`
-	SurfaceHover string `json:"surfaceHover"`
+	Background    string `json:"background"`
+	Surface       string `json:"surface"`
+	SurfaceHover  string `json:"surfaceHover"`
 	SurfaceActive string `json:"surfaceActive"`
-	TextDim      string `json:"textDim"`
-	TextMuted    string `json:"textMuted"`
+	TextDim       string `json:"textDim"`
+	TextMuted     string `json:"textMuted"`
 	TextSecondary string `json:"textSecondary"`
-	TextLight    string `json:"textLight"`
-	Text         string `json:"text"`
-	Border       string `json:"border"`
-	BorderLight  string `json:"borderLight"`
-	BorderHover  string `json:"borderHover"`
+	TextLight     string `json:"textLight"`
+	Text          string `json:"text"`
+	Border        string `json:"border"`
+	BorderLight   string `json:"borderLight"`
+	BorderHover   string `json:"borderHover"`
 
 	Primary      string `json:"primary"`
 	PrimaryHover string `json:"primaryHover"`
@@ -681,23 +695,23 @@ type ThemeConfig struct {
 
 // ServerInfo contains comprehensive server diagnostics from multiple MongoDB commands.
 type ServerInfo struct {
-	ServerVersion  string            `json:"serverVersion"`
-	GitVersion     string            `json:"gitVersion"`
-	Modules        []string          `json:"modules"`
-	OpenSSLVersion string            `json:"openSSLVersion"`
-	Topology       string            `json:"topology"` // "standalone", "replicaset", "sharded"
-	MaxBsonSize    int64             `json:"maxBsonSize"`
-	MaxMsgSize     int64             `json:"maxMsgSize"`
-	MaxWriteBatch  int64             `json:"maxWriteBatch"`
-	ReadOnly       bool              `json:"readOnly"`
-	FCV            string            `json:"fcv"`
-	FCVError       string            `json:"fcvError,omitempty"`
-	Host           *ServerHostInfo   `json:"host,omitempty"`
-	Status         *ServerStatusInfo `json:"status,omitempty"`
-	ReplicaSet     *ReplicaSetInfo   `json:"replicaSet,omitempty"`
-	RawServerStatus string           `json:"rawServerStatus,omitempty"`
-	RawReplStatus   string           `json:"rawReplStatus,omitempty"`
-	Errors         map[string]string `json:"errors,omitempty"`
+	ServerVersion   string            `json:"serverVersion"`
+	GitVersion      string            `json:"gitVersion"`
+	Modules         []string          `json:"modules"`
+	OpenSSLVersion  string            `json:"openSSLVersion"`
+	Topology        string            `json:"topology"` // "standalone", "replicaset", "sharded"
+	MaxBsonSize     int64             `json:"maxBsonSize"`
+	MaxMsgSize      int64             `json:"maxMsgSize"`
+	MaxWriteBatch   int64             `json:"maxWriteBatch"`
+	ReadOnly        bool              `json:"readOnly"`
+	FCV             string            `json:"fcv"`
+	FCVError        string            `json:"fcvError,omitempty"`
+	Host            *ServerHostInfo   `json:"host,omitempty"`
+	Status          *ServerStatusInfo `json:"status,omitempty"`
+	ReplicaSet      *ReplicaSetInfo   `json:"replicaSet,omitempty"`
+	RawServerStatus string            `json:"rawServerStatus,omitempty"`
+	RawReplStatus   string            `json:"rawReplStatus,omitempty"`
+	Errors          map[string]string `json:"errors,omitempty"`
 }
 
 // ServerHostInfo contains host system information.
@@ -711,23 +725,23 @@ type ServerHostInfo struct {
 
 // ServerStatusInfo contains key metrics from serverStatus.
 type ServerStatusInfo struct {
-	Uptime              int64  `json:"uptime"`
-	ConnsActive         int64  `json:"connsActive"`
-	ConnsCurrent        int64  `json:"connsCurrent"`
-	ConnsAvailable      int64  `json:"connsAvailable"`
-	ConnsTotalCreated   int64  `json:"connsTotalCreated"`
-	OpsInsert           int64  `json:"opsInsert"`
-	OpsQuery            int64  `json:"opsQuery"`
-	OpsUpdate           int64  `json:"opsUpdate"`
-	OpsDelete           int64  `json:"opsDelete"`
-	OpsGetmore          int64  `json:"opsGetmore"`
-	OpsCommand          int64  `json:"opsCommand"`
-	MemResident         int64  `json:"memResident"`
-	MemVirtual          int64  `json:"memVirtual"`
-	NetworkBytesIn      int64  `json:"networkBytesIn"`
-	NetworkBytesOut     int64  `json:"networkBytesOut"`
-	NetworkRequests     int64  `json:"networkRequests"`
-	StorageEngine       string `json:"storageEngine"`
+	Uptime            int64  `json:"uptime"`
+	ConnsActive       int64  `json:"connsActive"`
+	ConnsCurrent      int64  `json:"connsCurrent"`
+	ConnsAvailable    int64  `json:"connsAvailable"`
+	ConnsTotalCreated int64  `json:"connsTotalCreated"`
+	OpsInsert         int64  `json:"opsInsert"`
+	OpsQuery          int64  `json:"opsQuery"`
+	OpsUpdate         int64  `json:"opsUpdate"`
+	OpsDelete         int64  `json:"opsDelete"`
+	OpsGetmore        int64  `json:"opsGetmore"`
+	OpsCommand        int64  `json:"opsCommand"`
+	MemResident       int64  `json:"memResident"`
+	MemVirtual        int64  `json:"memVirtual"`
+	NetworkBytesIn    int64  `json:"networkBytesIn"`
+	NetworkBytesOut   int64  `json:"networkBytesOut"`
+	NetworkRequests   int64  `json:"networkRequests"`
+	StorageEngine     string `json:"storageEngine"`
 }
 
 // ReplicaSetInfo contains replica set topology information.

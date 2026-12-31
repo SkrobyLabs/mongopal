@@ -1,7 +1,7 @@
 import React, { useRef } from 'react'
 import type { TreeNodeProps } from './types'
-import { ChevronDown, ChevronRight, StarIcon } from './icons'
-import { HighlightedText } from './icons'
+import { ChevronDown, ChevronRight, Star } from 'lucide-react'
+import { HighlightedText } from './HighlightedText'
 
 export function TreeNode({
   label,
@@ -47,7 +47,7 @@ export function TreeNode({
     if (connectionStatus === 'connected') {
       return (
         <span
-          className="w-2 h-2 rounded-full flex-shrink-0 bg-green-500"
+          className="tree-status w-2 h-2 rounded-full flex-shrink-0"
           title={statusTooltip || "Connected - Right-click for options"}
         />
       )
@@ -74,8 +74,13 @@ export function TreeNode({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(e.key)) {
-      return
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault()
+      const row = e.currentTarget
+      const rect = row.getBoundingClientRect()
+      row.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: rect.left + 35, clientY: rect.bottom,
+      }))
     }
   }
 
@@ -90,15 +95,23 @@ export function TreeNode({
       <div
         ref={nodeRef}
         tabIndex={isFocused ? 0 : -1}
+        role="treeitem"
+        aria-level={level + 1}
+        aria-expanded={showChevron ? expanded : undefined}
+        aria-selected={selected}
+        data-status={connectionStatus}
         data-node-id={nodeId}
         data-expanded={hasChildren ? expanded : undefined}
         data-selected={selected}
         data-level={level + 1}
         className={`tree-item group relative ${selected ? 'selected' : ''} ${isFocused ? 'focused' : ''} ${isDragOver ? 'drag-over' : ''} ${dropIndicator === 'above' ? 'drop-indicator-above' : ''} ${dropIndicator === 'below' ? 'drop-indicator-below' : ''}`}
-        style={{ paddingLeft: `${level * 12 + 8}px` }}
+        style={{ paddingLeft: `min(${level * 15 + 5}px, 35%)` }}
         onClick={handleClick}
         onDoubleClick={onDoubleClick}
-        onContextMenu={onContextMenu}
+        onContextMenu={event => {
+          event.currentTarget.focus({ preventScroll: true })
+          onContextMenu?.(event)
+        }}
         onKeyDown={handleKeyDown}
         onFocus={() => onFocus?.()}
         draggable={draggable}
@@ -108,7 +121,7 @@ export function TreeNode({
       >
         {showChevron ? (
           <button
-            className="icon-btn p-0.5 hover:bg-surface-active rounded flex-shrink-0 text-text"
+            className="tree-chevron"
             tabIndex={-1}
             aria-hidden="true"
             draggable="false"
@@ -122,15 +135,14 @@ export function TreeNode({
         ) : (
           <span className="w-4 flex-shrink-0" aria-hidden="true" />
         )}
-        {getStatusDot()}
         <span
-          className="flex-shrink-0"
-          style={{ color: color || 'var(--color-text-muted)' }}
+          className="tree-glyph"
+          style={{ color: connectionStatus ? color : undefined }}
           aria-hidden="true"
         >
           {icon}
         </span>
-        <span className="flex-1 truncate text-sm text-text">
+        <span className="tree-label" title={typeof label === 'string' ? label : undefined}>
           {highlightLabel && searchQuery ? (
             <HighlightedText text={typeof label === 'string' ? label : ''} searchQuery={searchQuery} />
           ) : (
@@ -139,9 +151,7 @@ export function TreeNode({
         </span>
         {onToggleFavorite !== undefined && (
           <button
-            className={`icon-btn p-0.5 rounded flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity ${
-              isFavorite ? 'opacity-100 text-yellow-500' : 'hover:bg-surface-active text-text-dim hover:text-text-secondary'
-            }`}
+            className={`tree-favorite ${isFavorite ? 'is-favorite' : ''}`}
             tabIndex={-1}
             aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -150,15 +160,16 @@ export function TreeNode({
               onToggleFavorite?.()
             }}
           >
-            <StarIcon className="w-3.5 h-3.5" filled={isFavorite} />
+            <Star size={13} fill={isFavorite ? 'currentColor' : 'none'} />
           </button>
         )}
+        {getStatusDot()}
         {count !== undefined && (
-          <span className="text-xs text-text-muted flex-shrink-0" aria-label={`${count} documents`}>({count})</span>
+          <span className="tree-count" aria-label={`${count} documents`}>{count.toLocaleString()}</span>
         )}
       </div>
       {expanded && hasChildren && (
-        <div>{children}</div>
+        <div className="tree-group" role="group" style={{ '--indent': `${level * 15 + 13}px` } as React.CSSProperties}>{children}</div>
       )}
     </div>
   )

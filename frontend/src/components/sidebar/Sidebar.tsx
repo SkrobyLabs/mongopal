@@ -3,6 +3,7 @@ import { useNotification } from '../NotificationContext'
 import { useConnection, SavedConnection, Folder } from '../contexts/ConnectionContext'
 import { useTab } from '../contexts/TabContext'
 import ConfirmDialog from '../ConfirmDialog'
+import { deletionPolicy } from '../DeleteConfirmation'
 import { getErrorSummary } from '../../utils/errorParser'
 
 import type {
@@ -27,19 +28,22 @@ import { SidebarProvider } from './SidebarContext'
 import { ContextMenu } from './ContextMenu'
 import { ConnectionNode } from './ConnectionNode'
 import { FolderNode } from './FolderNode'
-import { useTreeKeyboardNavigation } from './useTreeKeyboardNavigation'
+import { findTreeItem, useTreeKeyboardNavigation } from './useTreeKeyboardNavigation'
 import {
-  ServerIcon,
-  FolderIcon,
-  SearchIcon,
-  ClearIcon,
-  DisconnectIcon,
-  SortAlphaIcon,
-  SortClockIcon,
-  PlusIcon,
-} from './icons'
+  ArrowDownAZ, ArrowDownUp, Clock, Folder as FolderIcon, FolderPlus,
+  FolderUp, Pencil, Trash2, PanelLeftClose, Plus as PlusIcon, Search, Server, Settings, Unplug, X,
+} from 'lucide-react'
+import { Mark } from '../workspace/Mark'
+import './explorer.css'
+
+const modifier = navigator.platform.toUpperCase().includes('MAC') ? '⌘' : 'Ctrl+'
 
 export default function Sidebar({
+  onCollapse,
+  onNewConnection,
+  onSettings,
+  transfersOpen,
+  onTransfers,
   onManageConnections,
   onEditConnection,
   onDeleteConnection,
@@ -79,6 +83,7 @@ export default function Sidebar({
   } = useConnection()
 
   const {
+    currentTab,
     openTab,
     openSchemaTab,
     closeTabsForConnection,
@@ -183,11 +188,15 @@ export default function Sidebar({
         if (activeConnectionIdsRef.current.has(connId)) {
           setDatabases(prev => ({ ...prev, [connId]: dbs }))
         }
-      }).catch(console.error).finally(() => {
+      }).catch(error => {
+        if (activeConnectionIdsRef.current.has(connId)) {
+          notify.error(`Failed to load databases: ${getErrorSummary(error instanceof Error ? error.message : String(error))}`)
+        }
+      }).finally(() => {
         metadataRequestsRef.current.delete(requestKey)
       })
     })
-  }, [activeConnections, databases])
+  }, [activeConnections, databases, notify])
 
   useEffect(() => {
     const query = searchQuery.trim()
@@ -619,7 +628,7 @@ export default function Sidebar({
       const nodeId = lastAccessedDbNodeRef.current
       // Wait for DOM to update after reordering
       requestAnimationFrame(() => {
-        const element = treeRef.current?.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement | null
+        const element = findTreeItem(treeRef.current, nodeId)
         if (element) {
           element.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
         }
@@ -730,6 +739,29 @@ export default function Sidebar({
     setSelectedCollection(item.collectionName ?? null)
   }, [setSelectedConnection, setSelectedDatabase, setSelectedCollection])
 
+  // Tab shortcuts should update the explorer without stealing keyboard
+  // focus or replacing a multi-selection being prepared for a batch action.
+  const syncedTab = useRef<string | null>(null)
+  useEffect(() => {
+    if (!currentTab) {
+      syncedTab.current = null
+      return
+    }
+    if (syncedTab.current === currentTab.id) return
+    const node = visibleNodes.find(item => item.type === 'collection' &&
+      item.connectionId === currentTab.connectionId && item.databaseName === currentTab.database &&
+      item.collectionName === currentTab.collection)
+    if (!node) return
+    syncedTab.current = currentTab.id
+    if (selectedItems.length > 1 || selectedItems[0]?.id === node.id) return
+    const item = toSelectionItem(node)
+    if (!item) return
+    setSelectedItems([item])
+    setLastSelectedItemId(item.id)
+    applyPrimarySelection(item)
+    findTreeItem(treeRef.current, node.id)?.scrollIntoView({ block: 'nearest' })
+  }, [currentTab, selectedItems, visibleNodes, toSelectionItem, applyPrimarySelection])
+
   const handleSelectItem = useCallback((item: SidebarSelectionItem, event: React.MouseEvent): void => {
     const selectedType = selectedItems[0]?.type
     const isToggleSelection = event.altKey || event.metaKey
@@ -798,8 +830,11 @@ export default function Sidebar({
     if (selectedItems.length > 1 && selectedItems.some(selected => selected.id === item.id)) {
       return selectedItems
     }
+    setSelectedItems([item])
+    setLastSelectedItemId(item.id)
+    applyPrimarySelection(item)
     return [item]
-  }, [selectedItems])
+  }, [selectedItems, applyPrimarySelection])
 
   const handleCreateFolder = async (parentId = ''): Promise<void> => {
     if (!newFolderName.trim()) return
@@ -1015,6 +1050,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Drop Database "${dbName}"?`,
       message: `This will permanently delete ${formatNamespace(target)} and ALL its collections. This action cannot be undone.`,
+      connectionIds: [connId],
       confirmText: 'Drop Database',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1054,6 +1090,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Drop Collection "${collName}"?`,
       message: `This will permanently delete ${formatNamespace(target)} and ALL its documents. This action cannot be undone.`,
+      connectionIds: [connId],
       confirmText: 'Drop Collection',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1089,6 +1126,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Clear Collection "${collName}"?`,
       message: `This will delete ALL documents in ${formatNamespace(target)}. The collection structure will be preserved. This action cannot be undone.`,
+      connectionIds: [connId],
       confirmText: 'Clear Collection',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1197,6 +1235,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Drop ${targets.length} Databases?`,
       message: `This will permanently delete the following databases and ALL their collections:\n\n${targets.map(formatNamespace).join('\n')}\n\nThis action cannot be undone.`,
+      connectionIds: targets.map(item => item.connectionId),
       confirmText: 'Drop Databases',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1240,6 +1279,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Drop ${targets.length} Collections?`,
       message: `This will permanently delete the following collections and ALL their documents:\n\n${targets.map(formatNamespace).join('\n')}\n\nThis action cannot be undone.`,
+      connectionIds: targets.map(item => item.connectionId),
       confirmText: 'Drop Collections',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1277,6 +1317,7 @@ export default function Sidebar({
     setConfirmDialog({
       title: `Clear ${targets.length} Collections?`,
       message: `This will delete ALL documents in the following collections:\n\n${targets.map(formatNamespace).join('\n')}\n\nThe collection structures will be preserved. This action cannot be undone.`,
+      connectionIds: targets.map(item => item.connectionId),
       confirmText: 'Clear Collections',
       confirmStyle: 'danger',
       onConfirm: async () => {
@@ -1308,8 +1349,12 @@ export default function Sidebar({
     openTab(connId, dbName, collName)
   }
 
-  // Build the context value for SidebarProvider
-  const sidebarContextValue = useMemo((): SidebarContextValue => ({
+  const handleCollectionsLoaded = useCallback((connId: string, dbName: string, collections: CollectionInfo[]) => {
+    if (!activeConnectionIdsRef.current.has(connId)) return
+    setCollectionsMap(prev => ({ ...prev, [`${connId}:${dbName}`]: collections }))
+  }, [])
+
+  const sidebarContextValue: SidebarContextValue = {
     searchQuery,
     selectedItems,
     selectedItemIds,
@@ -1353,10 +1398,7 @@ export default function Sidebar({
     onExportCollections,
     onExportCollection,
     onImportCollections,
-    onCollectionsLoaded: (connId: string, dbName: string, collections: CollectionInfo[]) => {
-      const key = `${connId}:${dbName}`
-      setCollectionsMap(prev => ({ ...prev, [key]: collections }))
-    },
+    onCollectionsLoaded: handleCollectionsLoaded,
     onDatabaseAccessed: (connId: string, dbName: string) => {
       lastAccessedDbNodeRef.current = `db:${connId}:${dbName}`
       setDatabases(prev => ({
@@ -1366,44 +1408,8 @@ export default function Sidebar({
         )
       }))
     },
-    onError: (msg: string) => notify.error(msg),
-  }), [
-    searchQuery,
-    selectedItems,
-    selectedItemIds,
-    handleSelectItem,
-    getContextSelection,
-    favorites,
-    databaseFavorites,
-    handleToggleFavorite,
-    handleToggleDatabaseFavorite,
-    dbSortMode,
-    focusedNodeId,
-    visibleExpandedConnections,
-    visibleExpandedDatabases,
-    collectionsMap,
-    activeConnections,
-    connect,
-    handleDisconnect,
-    handleDisconnectOthers,
-    handleConnectConnections,
-    handleDisconnectConnections,
-    handleRefreshConnections,
-    handleDeleteConnections,
-    setSelectedDatabase,
-    openSchemaTab,
-    onShowStats,
-    onManageIndexes,
-    handleDropDatabases,
-    handleDropCollections,
-    handleClearCollections,
-    onExportDatabases,
-    onImportDatabases,
-    onExportCollections,
-    onExportCollection,
-    onImportCollections,
-    notify,
-  ])
+    onError: notify.error,
+  }
 
   const renderFolderNode = (folder: Folder, _index: number, _siblings: number, level = 0): ReactNode => {
     const folderConnections = connectionsByFolder[folder.id] || []
@@ -1413,7 +1419,7 @@ export default function Sidebar({
       return (
         <div key={folder.id} className="px-2 py-1" style={{ paddingLeft: `${level * 12 + 8}px` }}>
           <div className="flex items-center gap-1">
-            <span className="text-text-muted"><FolderIcon /></span>
+            <span className="text-text-muted"><FolderIcon size={16} /></span>
             <input
               type="text"
               className="input py-0.5 px-2 text-sm flex-1"
@@ -1448,11 +1454,11 @@ export default function Sidebar({
     const handleContextMenu = (e: React.MouseEvent): void => {
       e.preventDefault()
       const menuItems: ContextMenuItem[] = [
-        { label: 'Rename', onClick: () => {
+        { icon: Pencil, label: 'Rename', onClick: () => {
           setRenamingFolderId(folder.id)
           setRenameFolderValue(folder.name)
         }},
-        { label: 'New Subfolder', onClick: () => {
+        { icon: FolderPlus, label: 'New Subfolder', onClick: () => {
           setNewSubfolderParentId(folder.id)
           setNewFolderName('')
           setShowNewFolderInput(true)
@@ -1460,7 +1466,7 @@ export default function Sidebar({
         }},
       ]
       if (folder.parentId) {
-        menuItems.push({ label: 'Move to Root', onClick: async () => {
+        menuItems.push({ icon: FolderUp, label: 'Move to Root', onClick: async () => {
           try {
             await moveFolderToFolder(folder.id, '')
             notify.success('Moved folder to root')
@@ -1470,7 +1476,7 @@ export default function Sidebar({
         }})
       }
       menuItems.push({ type: 'separator' })
-      menuItems.push({ label: 'Delete Folder', onClick: () => handleDeleteFolder(folder.id), danger: true })
+      menuItems.push({ icon: Trash2, label: 'Delete Folder', onClick: () => handleDeleteFolder(folder.id), danger: true })
       showContextMenu(e.clientX, e.clientY, menuItems)
     }
 
@@ -1530,83 +1536,75 @@ export default function Sidebar({
 
   return (
     <SidebarProvider value={sidebarContextValue}>
-      <div className="h-full flex flex-col bg-surface">
-        {/* Search bar - draggable header area */}
-        <div className="p-2 border-b border-border titlebar-drag">
-          <div className="relative">
-            <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-dim pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search connections, databases, collections..."
-              className="input py-1.5 text-sm titlebar-no-drag"
-              style={{ paddingLeft: '2.5rem', paddingRight: searchQuery ? '2.5rem' : '0.75rem' }}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-            {searchQuery && (
-              <button
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-text-dim hover:text-text-secondary rounded hover:bg-surface-hover titlebar-no-drag"
-                onClick={() => setSearchQuery('')}
-                title="Clear search"
-              >
-                <ClearIcon className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {searchQuery.trim() && (
-          <div className="px-3 py-1 text-xs text-text-muted border-b border-border" aria-live="polite">
-            <span>Searching {activeConnections.length} connected server{activeConnections.length === 1 ? '' : 's'}</span>
-            {searchMetadataLoading > 0 && <span> · Loading metadata…</span>}
-            {searchMetadataErrors.length > 0 && <span className="text-warning"> · Partial results: {searchMetadataErrors.join(', ')} could not be loaded</span>}
-          </div>
-        )}
-
-        {/* Action buttons - draggable with no-drag on buttons */}
-        <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border titlebar-drag">
-          <button
-            className="icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-text-light titlebar-no-drag"
-            onClick={onManageConnections}
-            title="Manage Connections"
-          >
-            <ServerIcon className="w-4 h-4" />
+      <aside className="explorer" aria-label="Explorer">
+        <header className="explorer-brand">
+          <Mark />
+          <span>MongoPal</span>
+          {onCollapse && (
+            <button className="icon-btn" title="Hide explorer" aria-label="Hide explorer" onClick={onCollapse}>
+              <PanelLeftClose size={16}/>
+            </button>
+          )}
+        </header>
+        <div className="explorer-tools">
+          <h2>Explorer</h2>
+          <button className="icon-btn" onClick={() => setShowNewFolderInput(true)}
+            title="New Folder" aria-label="New Folder">
+            <FolderPlus size={15}/>
           </button>
-          <button
-            className="icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-text-light titlebar-no-drag"
-            onClick={() => setShowNewFolderInput(true)}
-            title="New Folder"
-          >
-            <FolderIcon className="w-4 h-4" />
-          </button>
-          <button
-            className="icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-text-light ml-auto titlebar-no-drag"
-            onClick={toggleDbSortMode}
-            title={dbSortMode === 'alpha' ? 'Sort by Name (click for Recent)' : 'Sort by Recent (click for Name)'}
-          >
-            {dbSortMode === 'alpha' ? <SortAlphaIcon className="w-4 h-4" /> : <SortClockIcon className="w-4 h-4" />}
+          <button className="icon-btn" onClick={toggleDbSortMode}
+            title={dbSortMode === 'alpha' ? 'Sort by Name (click for Recent)' : 'Sort by Recent (click for Name)'}>
+            {dbSortMode === 'alpha' ? <ArrowDownAZ size={15}/> : <Clock size={15}/>}
           </button>
           {activeConnections.length > 0 && (
-            <button
-              type="button"
-              className={`icon-btn p-1.5 titlebar-no-drag ${
-                isDisconnectingAll
-                  ? 'text-text-dim opacity-50 cursor-not-allowed'
-                  : 'hover:bg-surface-hover text-text-muted hover:text-text-light'
-              }`}
-              onClick={handleDisconnectAll}
+            <button className="icon-btn" onClick={handleDisconnectAll}
               title={`Disconnect All (${activeConnections.length})`}
               aria-label="Disconnect all connections"
-              disabled={isDisconnectingAll}
-            >
-              <DisconnectIcon className="w-4 h-4" />
+              disabled={isDisconnectingAll}>
+              <Unplug size={15}/>
+            </button>
+          )}
+          {onNewConnection && (
+            <button className="icon-btn" title="New connection" aria-label="New connection" onClick={onNewConnection}>
+              <PlusIcon size={17}/>
             </button>
           )}
         </div>
+        <div className="explorer-search">
+          <Search size={15} />
+          <input
+            id="explorer-search"
+            type="text"
+            aria-label="Search connections, databases and collections"
+            placeholder="Search explorer"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') setSearchQuery('')
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                treeRef.current?.querySelector<HTMLElement>('[data-node-id]')?.focus()
+              }
+            }}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          {searchQuery ? (
+            <button className="icon-btn" onClick={() => {
+              setSearchQuery('')
+              document.getElementById('explorer-search')?.focus()
+            }} title="Clear search" aria-label="Clear search"><X size={14}/></button>
+          ) : <kbd>{modifier}K</kbd>}
+        </div>
+        {searchQuery.trim() && (
+          <div className="explorer-search-status" aria-live="polite">
+            <span>Searching {activeConnections.length} connected server{activeConnections.length === 1 ? '' : 's'}</span>
+            {searchMetadataLoading > 0 && <span> · Loading metadata…</span>}
+            {searchMetadataErrors.length > 0 && <span> · Partial results. Could not load {searchMetadataErrors.join(', ')}</span>}
+          </div>
+        )}
 
         {/* New folder input (inline) */}
         {showNewFolderInput && (
@@ -1619,7 +1617,7 @@ export default function Sidebar({
             <div className="flex gap-1">
               <input
                 type="text"
-                className="input py-1 px-2 flex-1 text-sm"
+                className="input min-w-0 flex-1"
                 placeholder={newSubfolderParentId ? "Subfolder name" : "Folder name"}
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
@@ -1637,7 +1635,7 @@ export default function Sidebar({
                 spellCheck={false}
                 autoFocus
               />
-              <button className="btn btn-ghost p-1" onClick={() => handleCreateFolder(newSubfolderParentId || '')}>
+              <button className="btn btn-ghost p-1" aria-label="Create folder" onClick={() => handleCreateFolder(newSubfolderParentId || '')}>
                 <PlusIcon className="w-4 h-4" />
               </button>
             </div>
@@ -1647,45 +1645,22 @@ export default function Sidebar({
         {/* Connection tree */}
         <div
           ref={treeRef}
-          className="flex-1 overflow-y-auto py-1"
+          className="explorer-tree"
+          aria-label="Connections"
+          role={visibleNodes.length ? 'tree' : 'status'}
+          aria-multiselectable={visibleNodes.length ? true : undefined}
           tabIndex={visibleNodes.length > 0 ? 0 : -1}
           onKeyDown={handleTreeKeyDown}
           onFocus={(e) => {
             if (e.target === treeRef.current && visibleNodes.length > 0 && !focusedNodeId) {
               setFocusedNodeId(visibleNodes[0].id)
-              const firstNode = treeRef.current?.querySelector(`[data-node-id="${visibleNodes[0].id}"]`) as HTMLElement | null
+              const firstNode = findTreeItem(treeRef.current, visibleNodes[0].id)
               firstNode?.focus()
             }
           }}
         >
-          {filteredConnections.length === 0 && folders.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center px-6 py-8">
-              {connections.length === 0 ? (
-                <div className="space-y-5 text-center max-w-[220px]">
-                  <div className="w-14 h-14 mx-auto rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center">
-                    <ServerIcon className="w-7 h-7 text-primary" />
-                  </div>
-                  <div>
-                    <h3 className="text-text font-semibold text-base mb-2">Welcome to MongoPal</h3>
-                    <p className="text-text-muted text-sm leading-relaxed">
-                      Get started by adding your first MongoDB connection to explore databases and collections.
-                    </p>
-                  </div>
-                  <button
-                    className="btn btn-primary w-full py-2.5"
-                    onClick={onManageConnections}
-                  >
-                    <ServerIcon className="w-4 h-4 mr-2" />
-                    Manage Connections
-                  </button>
-                  <p className="text-text-dim text-xs">
-                    Tip: You can also press Ctrl+N to add a connection
-                  </p>
-                </div>
-              ) : (
-                <p className="text-text-muted text-sm">No matching connections</p>
-              )}
-            </div>
+          {filteredConnections.length === 0 && folderHelpers.rootFolders.length === 0 ? (
+            <p className="explorer-empty">{connections.length === 0 ? 'No connections yet' : 'No matching connections'}</p>
           ) : (
             <>
               {/* Folders (only root folders, children rendered recursively) */}
@@ -1721,29 +1696,45 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Context Menu */}
-        {contextMenu && (
-          <ContextMenu
-            x={contextMenu.x}
-            y={contextMenu.y}
-            items={contextMenu.items}
-            onClose={() => setContextMenu(null)}
-          />
-        )}
+        <footer className="explorer-links">
+          <button title="Manage Connections" onClick={onManageConnections}>
+            <Server size={15}/>Manage connections
+          </button>
+          {onTransfers && (
+            <button title="Transfers" aria-controls="transfer-manager" aria-expanded={transfersOpen} onClick={onTransfers}>
+              <ArrowDownUp size={15}/>Transfers
+            </button>
+          )}
+          {onSettings && (
+            <button title={`Settings (${modifier},)`} onClick={onSettings}>
+              <Settings size={15}/>Settings<kbd>{modifier},</kbd>
+            </button>
+          )}
+        </footer>
+      </aside>
+      {/* Context Menu */}
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenu.items}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
 
-        {/* Confirmation Dialog */}
-        {confirmDialog && (
-          <ConfirmDialog
-            open={true}
-            title={confirmDialog.title}
-            message={confirmDialog.message}
-            confirmLabel={confirmDialog.confirmText}
-            danger={confirmDialog.confirmStyle === 'danger'}
-            onConfirm={confirmDialog.onConfirm}
-            onCancel={() => setConfirmDialog(null)}
-          />
-        )}
-      </div>
+      {/* Confirmation Dialog */}
+      {confirmDialog && (
+        <ConfirmDialog
+          open={true}
+          title={confirmDialog.title}
+          message={confirmDialog.message}
+          confirmLabel={confirmDialog.confirmText}
+          danger={confirmDialog.confirmStyle === 'danger'}
+          protection={deletionPolicy(connections.filter(conn => confirmDialog.connectionIds?.includes(conn.id)))}
+          onConfirm={confirmDialog.onConfirm}
+          onCancel={() => setConfirmDialog(null)}
+        />
+      )}
     </SidebarProvider>
   )
 }

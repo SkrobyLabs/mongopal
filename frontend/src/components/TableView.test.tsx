@@ -579,3 +579,50 @@ describe('TableView Field Masking', () => {
     })
   })
 })
+
+describe('Result grid actions', () => {
+  beforeEach(() => localStorageMock.clear())
+
+  it('displays falsy IDs and restricts ID-dependent actions while allowing local copy and comparison', () => {
+    const compare = vi.fn()
+    const selection = vi.fn()
+    const docs = [{ _id: 0 }, { _id: false }, { _id: { $oid: { bad: true } } }, { _id: 'available' }]
+    render(<TableView documents={docs} onCompareSource={compare} onSelectionChange={selection} onDelete={vi.fn()} onEdit={vi.fn()} />)
+    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(screen.getByText('false')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all documents' }))
+    expect(selection).toHaveBeenCalledWith(new Set(['available']))
+    fireEvent.click(screen.getByRole('button', { name: 'Document actions for row 1' }))
+    expect(screen.getByText('Delete Document')).toBeDisabled()
+    expect(screen.getByText('Edit Document')).toBeDisabled()
+    expect(screen.getByText('Copy document ID')).toBeEnabled()
+    fireEvent.click(screen.getByText('Compare with...'))
+    expect(compare).toHaveBeenCalledWith(docs[0])
+  })
+
+  it('disables writes on a read-only connection and restores focus after closing the menu', () => {
+    render(<TableView documents={[{ _id: 'doc' }]} onView={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} readOnly />)
+    const opener = screen.getByRole('button', { name: 'Document actions for row 1' })
+    opener.focus()
+    fireEvent.click(opener)
+    expect(screen.queryByText('Edit Document')).not.toBeInTheDocument()
+    expect(screen.getByText('Delete Document')).toBeDisabled()
+    expect(screen.getByText('View Document')).toHaveFocus()
+    fireEvent.keyDown(screen.getByText('View Document'), { key: 'ArrowDown' })
+    expect(screen.getByText('Copy Document JSON')).toHaveFocus()
+    fireEvent.keyDown(screen.getByText('Copy Document JSON'), { key: 'Escape' })
+    expect(opener).toHaveFocus()
+  })
+
+  it('filters on the exact typed cell value, including 64-bit values and explicit null', () => {
+    const filter = vi.fn()
+    const doc = { _id: 'doc', price: { $numberLong: '9007199254740993' }, reference: null }
+    render(<TableView documents={[doc]} onFilterByValue={filter} />)
+    fireEvent.contextMenu(screen.getByText('9007199254740993'))
+    fireEvent.click(screen.getByText('Filter by this value'))
+    expect(filter).toHaveBeenCalledWith('price', doc.price)
+    fireEvent.contextMenu(screen.getByText('null'))
+    fireEvent.click(screen.getByText('Filter by this value'))
+    expect(filter).toHaveBeenCalledWith('reference', null)
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { NotificationProvider } from './NotificationContext'
 import CollectionStatsModal, { type CollectionStatsModalProps, type CollectionStats } from './CollectionStatsModal'
 
@@ -51,6 +51,8 @@ describe('CollectionStatsModal', () => {
 
     expect(screen.getByText('Collection Statistics')).toBeInTheDocument()
     expect(screen.getByText('testdb.testcoll')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Collection Statistics' })).toHaveAttribute('aria-modal', 'true')
+    expect(await screen.findByText('1,000')).toBeInTheDocument()
   })
 
   it('displays document count', async () => {
@@ -152,6 +154,28 @@ describe('CollectionStatsModal', () => {
     await waitFor(() => {
       expect(screen.getByText('1,000')).toBeInTheDocument()
     })
+  })
+
+  it('refreshes the displayed snapshot and keeps exact byte sizes available', async () => {
+    mockGetCollectionStats.mockResolvedValueOnce(mockStats).mockResolvedValue({ ...mockStats, count: 0, storageSize: 1025 })
+    renderWithProvider(<CollectionStatsModal {...defaultProps} />)
+    expect(await screen.findByText('1,000')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByTitle('1,025 B')).toHaveTextContent('1 KB')
+    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(mockGetCollectionStats).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a pending result if the target collection changes', async () => {
+    let resolveFirst!: (result: CollectionStats) => void
+    mockGetCollectionStats.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValue({ ...mockStats, count: 42 })
+    const { rerender } = renderWithProvider(<CollectionStatsModal {...defaultProps} />)
+    rerender(<NotificationProvider><CollectionStatsModal {...defaultProps} collection="next" /></NotificationProvider>)
+    expect(await screen.findByText('42')).toBeInTheDocument()
+    await act(async () => resolveFirst(mockStats))
+    expect(screen.getByText('42')).toBeInTheDocument()
+    expect(screen.queryByText('1,000')).not.toBeInTheDocument()
   })
 
   describe('copy stats functionality', () => {

@@ -22,11 +22,11 @@ const deferred = <T,>() => {
   return { promise, resolve, reject }
 }
 
-const app = (): any => (window.go as any).main.App
+const app = () => window.go!.main!.App!
 
 describe('ConnectionContext lifecycle reconciliation', () => {
   beforeEach(() => {
-    window.go = { main: { App: { ListSavedConnections: vi.fn().mockResolvedValue(connections), ListFolders: vi.fn().mockResolvedValue([]) } } } as any
+    window.go = { main: { App: { ListSavedConnections: vi.fn().mockResolvedValue(connections), ListFolders: vi.fn().mockResolvedValue([]) } } } as unknown as typeof window.go
   })
 
   it('removes logical state and tabs after a disconnect cleanup error', async () => {

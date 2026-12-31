@@ -48,14 +48,22 @@ function TestConsumer({ onMount }: TestConsumerProps): React.JSX.Element {
   )
 }
 
+// Let the real connection provider finish loading saved connections and folders
+// before a tab action reads the current connection state.
+async function renderTabs(onMount?: TestConsumerProps['onMount']): Promise<void> {
+  await act(async () => {
+    render(
+      <AllProviders>
+        <TestConsumer onMount={onMount} />
+      </AllProviders>
+    )
+  })
+}
+
 describe('TabContext', () => {
   it('waits for all editors and reports whether the desktop can quit', async () => {
     let ctx!: TabContextValue
-    render(
-      <AllProviders>
-        <TestConsumer onMount={value => { ctx = value }} />
-      </AllProviders>
-    )
+    await renderTabs(value => { ctx = value })
 
     const flush = mockEventsOn.mock.calls.find(([name]) => name === 'drafts:flush')?.[1]
     const complete = window.go!.main!.App!.CompleteDraftFlush
@@ -91,12 +99,8 @@ describe('TabContext', () => {
   })
 
   describe('initial state', () => {
-    it('starts with no tabs', () => {
-      render(
-        <AllProviders>
-          <TestConsumer />
-        </AllProviders>
-      )
+    it('starts with no tabs', async () => {
+      await renderTabs()
 
       expect(screen.getByTestId('tab-count')).toHaveTextContent('0')
       expect(screen.getByTestId('active-tab')).toHaveTextContent('none')
@@ -104,14 +108,10 @@ describe('TabContext', () => {
   })
 
   describe('openTab', () => {
-    it('opens a new collection tab', () => {
+    it('opens a new collection tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -121,14 +121,10 @@ describe('TabContext', () => {
       expect(screen.getByTestId('active-tab')).toHaveTextContent('conn-1.testdb.users')
     })
 
-    it('activates existing tab instead of creating duplicate', () => {
+    it('activates existing tab instead of creating duplicate', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       // Each call needs separate act() so state updates are flushed between calls
       act(() => {
@@ -145,14 +141,10 @@ describe('TabContext', () => {
       expect(screen.getByTestId('active-tab')).toHaveTextContent('conn-1.testdb.users')
     })
 
-    it('sets correct tab properties', () => {
+    it('sets correct tab properties', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -170,14 +162,10 @@ describe('TabContext', () => {
   })
 
   describe('openDocumentTab', () => {
-    it('opens a document tab', () => {
+    it('opens a document tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -189,14 +177,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].label).toBe('12345678...')
     })
 
-    it('activates existing document tab', () => {
+    it('activates existing document tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -211,14 +195,10 @@ describe('TabContext', () => {
   })
 
   describe('openInsertTab', () => {
-    it('opens an insert tab', () => {
+    it('opens an insert tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openInsertTab('conn-1', 'testdb', 'users')
@@ -228,14 +208,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].label).toBe('New Document')
     })
 
-    it('always creates new insert tab (no deduplication)', () => {
+    it('always creates new insert tab (no deduplication)', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openInsertTab('conn-1', 'testdb', 'users')
@@ -247,14 +223,10 @@ describe('TabContext', () => {
   })
 
   describe('openSchemaTab', () => {
-    it('opens a schema tab', () => {
+    it('opens a schema tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openSchemaTab('conn-1', 'testdb', 'users')
@@ -266,14 +238,10 @@ describe('TabContext', () => {
   })
 
   describe('closeTab', () => {
-    it('closes a tab', () => {
+    it('closes a tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -288,14 +256,10 @@ describe('TabContext', () => {
       expect(screen.getByTestId('tab-count')).toHaveTextContent('0')
     })
 
-    it('selects another tab when active tab is closed', () => {
+    it('selects another tab when active tab is closed', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -313,14 +277,10 @@ describe('TabContext', () => {
       expect(screen.getByTestId('active-tab')).toHaveTextContent('conn-1.testdb.users')
     })
 
-    it('sets activeTab to null when last tab is closed', () => {
+    it('sets activeTab to null when last tab is closed', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -335,14 +295,10 @@ describe('TabContext', () => {
   })
 
   describe('pinTab', () => {
-    it('toggles pin state', () => {
+    it('toggles pin state', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -365,14 +321,10 @@ describe('TabContext', () => {
   })
 
   describe('renameTab', () => {
-    it('updates tab label', () => {
+    it('updates tab label', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -387,14 +339,10 @@ describe('TabContext', () => {
   })
 
   describe('reorderTabs', () => {
-    it('moves tab to new position', () => {
+    it('moves tab to new position', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -418,14 +366,10 @@ describe('TabContext', () => {
   })
 
   describe('convertInsertToDocumentTab', () => {
-    it('converts insert tab to document tab', () => {
+    it('converts insert tab to document tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openInsertTab('conn-1', 'testdb', 'users')
@@ -445,14 +389,10 @@ describe('TabContext', () => {
   })
 
   describe('convertViewOnlyToEditable', () => {
-    it('converts a view-only document tab to editable without changing tab identity or content', () => {
+    it('converts a view-only document tab to editable without changing tab identity or content', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -482,14 +422,10 @@ describe('TabContext', () => {
   })
 
   describe('bulk close operations', () => {
-    it('closeTabsForConnection closes all tabs for a connection', () => {
+    it('closeTabsForConnection closes all tabs for a connection', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -505,14 +441,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].connectionId).toBe('conn-2')
     })
 
-    it('closeTabsForDatabase closes tabs for specific database', () => {
+    it('closeTabsForDatabase closes tabs for specific database', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'db1', 'users')
@@ -527,14 +459,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].database).toBe('db2')
     })
 
-    it('closeTabsForCollection closes tabs for specific collection', () => {
+    it('closeTabsForCollection closes tabs for specific collection', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -549,14 +477,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].collection).toBe('orders')
     })
 
-    it('closeAllTabs closes all tabs', () => {
+    it('closeAllTabs closes all tabs', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -575,11 +499,7 @@ describe('TabContext', () => {
     it('stops close-all when a dirty-tab handler cancels', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -596,14 +516,10 @@ describe('TabContext', () => {
       expect(screen.getByTestId('tab-count')).toHaveTextContent('2')
     })
 
-    it('keepOnlyConnectionTabs keeps only tabs for specified connection', () => {
+    it('keepOnlyConnectionTabs keeps only tabs for specified connection', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -621,14 +537,10 @@ describe('TabContext', () => {
   })
 
   describe('currentTab', () => {
-    it('returns the active tab object', () => {
+    it('returns the active tab object', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -637,28 +549,20 @@ describe('TabContext', () => {
       expect(screen.getByTestId('current-tab-label')).toHaveTextContent('users')
     })
 
-    it('returns undefined when no active tab', () => {
+    it('returns undefined when no active tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       expect(ctx!.currentTab).toBeUndefined()
     })
   })
 
   describe('updateTabDocument', () => {
-    it('updates the document property of a tab', () => {
+    it('updates the document property of a tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -675,14 +579,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].document).toEqual(newDoc)
     })
 
-    it('clears the restored flag when document is updated', () => {
+    it('clears the restored flag when document is updated', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -699,14 +599,10 @@ describe('TabContext', () => {
       expect(ctx!.tabs[0].restored).toBe(false)
     })
 
-    it('does not affect other tabs', () => {
+    it('does not affect other tabs', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc1 = { _id: 'doc1', name: 'Doc 1' }
       const doc2 = { _id: 'doc2', name: 'Doc 2' }
@@ -729,14 +625,10 @@ describe('TabContext', () => {
   })
 
   describe('markTabActivated', () => {
-    it('clears the restored flag on a tab', () => {
+    it('clears the restored flag on a tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')
@@ -757,14 +649,10 @@ describe('TabContext', () => {
   })
 
   describe('restored tab handling', () => {
-    it('openTab clears restored flag on existing restored tab', () => {
+    it('openTab clears restored flag on existing restored tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       // Open a tab
       act(() => {
@@ -794,14 +682,10 @@ describe('TabContext', () => {
       expect(ctx!.activeTab).toBe(tabId)
     })
 
-    it('openDocumentTab clears restored flag on existing restored tab', () => {
+    it('openDocumentTab clears restored flag on existing restored tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       const doc = { _id: '12345678abcd', name: 'Test' }
       act(() => {
@@ -820,14 +704,10 @@ describe('TabContext', () => {
       expect(ctx!.activeTab).toBe(tabId)
     })
 
-    it('openSchemaTab clears restored flag on existing restored tab', () => {
+    it('openSchemaTab clears restored flag on existing restored tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openSchemaTab('conn-1', 'testdb', 'users')
@@ -845,14 +725,10 @@ describe('TabContext', () => {
       expect(ctx!.activeTab).toBe(tabId)
     })
 
-    it('openIndexTab clears restored flag on existing restored tab', () => {
+    it('openIndexTab clears restored flag on existing restored tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openIndexTab('conn-1', 'testdb', 'users')
@@ -872,14 +748,10 @@ describe('TabContext', () => {
   })
 
   describe('setTabDirty', () => {
-    it('sets the dirty flag on a tab', () => {
+    it('sets the dirty flag on a tab', async () => {
       let ctx: TabContextValue
 
-      render(
-        <AllProviders>
-          <TestConsumer onMount={(c) => { ctx = c }} />
-        </AllProviders>
-      )
+      await renderTabs((c) => { ctx = c })
 
       act(() => {
         ctx!.openTab('conn-1', 'testdb', 'users')

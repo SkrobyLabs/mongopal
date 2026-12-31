@@ -1,46 +1,26 @@
-import type { ValidationError, TabId } from '../ConnectionFormTypes';
+import type { ValidationError, TabId } from '../ConnectionFormTypes'
+import { StickyErrorBanner } from './StickyErrorBanner'
 
 interface ValidationSummaryProps {
-  errors: ValidationError[];
-  onJumpToError: (tabId: TabId, field: string) => void;
+  errors: ValidationError[]
+  onJumpToError: (tabId: TabId, field: string) => void
 }
 
 export function ValidationSummary({ errors, onJumpToError }: ValidationSummaryProps) {
-  if (errors.length === 0) {
-    return null;
-  }
-
-  const errorCount = errors.filter(e => e.severity === 'error').length;
-  const warningCount = errors.filter(e => e.severity === 'warning').length;
-
+  if (!errors.length) return null
   return (
-    <div className="border-t border-border p-4 bg-surface/50">
-      <div className="flex items-center gap-2 mb-2">
-        {errorCount > 0 && (
-          <span className="text-sm font-medium text-error">
-            {errorCount} {errorCount === 1 ? 'error' : 'errors'}
-          </span>
-        )}
-        {warningCount > 0 && (
-          <span className="text-sm font-medium text-yellow-400">
-            {warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
-          </span>
-        )}
-      </div>
-      <div className="space-y-1 max-h-24 overflow-y-auto">
-        {errors.map((error, index) => (
-          <button
-            key={`${error.field}-${index}`}
-            onClick={() => onJumpToError(error.tab, error.field)}
-            className="block w-full text-left text-xs hover:bg-surface-hover/50 px-2 py-1 rounded transition-colors"
-          >
-            <span className={error.severity === 'error' ? 'text-error' : 'text-yellow-400'}>
-              {error.tab}:
-            </span>
-            <span className="text-text-secondary ml-1">{error.message}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+    <section className="connection-validation" aria-label="Validation">
+      <StickyErrorBanner errors={errors} onJumpToError={onJumpToError} />
+      {errors.length > 1 && (
+        <div className="connection-error-list">
+          {errors.map(issue => (
+            <button key={issue.field} onClick={() => onJumpToError(issue.tab, issue.field)}>
+              <span className={issue.severity === 'error' ? 'text-error' : 'text-warning'}>{issue.tab}</span>
+              {issue.message}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  )
 }

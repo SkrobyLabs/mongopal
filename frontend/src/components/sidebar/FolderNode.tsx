@@ -1,7 +1,7 @@
 import React from 'react'
 import type { FolderNodeProps } from './types'
 import { TreeNode } from './TreeNode'
-import { FolderIcon } from './icons'
+import { Folder } from 'lucide-react'
 
 export function FolderNode({
   folder,
@@ -37,7 +37,7 @@ export function FolderNode({
   return (
     <TreeNode
       label={folder.name}
-      icon={<FolderIcon />}
+      icon={<Folder size={15}/>}
       level={level}
       expanded={expanded}
       onToggle={onToggle}

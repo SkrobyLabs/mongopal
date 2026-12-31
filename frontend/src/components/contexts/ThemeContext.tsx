@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, JSX } from 'react'
 import { EventsOn } from '../../events'
 import { regenerateMonacoThemes } from '../../monacoConfig'
+import { darkTheme, isLight, resolveColors } from '../../theme'
 import type { Theme, ThemeColors } from '../../types/wails.d'
 
 // ============================================================================
@@ -82,8 +83,12 @@ const COLOR_MAP: Record<keyof ThemeColors, string> = {
   scrollbarThumbHover: '--color-scrollbar-thumb-hover',
 }
 
-export function applyThemeColors(colors: ThemeColors): void {
+export function applyThemeColors(input: ThemeColors, themeId?: string): void {
+  const colors = resolveColors(input)
   const root = document.documentElement
+  root.dataset.theme = themeId ?? 'custom'
+  root.style.colorScheme = isLight(colors.background) ? 'light' : 'dark'
+  root.style.setProperty('--color-on-primary', themeId === darkTheme.id ? '#102927' : isLight(colors.primary) ? '#071B18' : '#FFFFFF')
   for (const [key, cssVar] of Object.entries(COLOR_MAP)) {
     const value = colors[key as keyof ThemeColors]
     if (value) {
@@ -148,7 +153,7 @@ export function ThemeProvider({ children }: ThemeProviderProps): JSX.Element {
         if (go?.GetCurrentTheme) {
           const theme = await go.GetCurrentTheme()
           setCurrentTheme(theme)
-          applyThemeColors(theme.colors)
+          applyThemeColors(theme.colors, theme.id)
         }
         if (go?.GetThemes) {
           const all = await go.GetThemes()
@@ -171,7 +176,7 @@ export function ThemeProvider({ children }: ThemeProviderProps): JSX.Element {
   useEffect(() => {
     const unsubscribeTheme = EventsOn('theme:changed', (theme: Theme) => {
       setCurrentTheme(theme)
-      applyThemeColors(theme.colors)
+      applyThemeColors(theme.colors, theme.id)
     })
     const unsubscribeList = EventsOn('theme:list-changed', () => {
       const go = window.go?.main?.App

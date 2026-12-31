@@ -11,7 +11,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/peternagy/mongopal/internal/core"
-	"github.com/peternagy/mongopal/internal/storage"
 )
 
 //go:embed all:frontend/dist
@@ -30,27 +29,30 @@ var useDevServer bool
 
 func main() {
 	app := NewApp()
-	host := application.New(application.Options{
+	options := application.Options{
 		Name:        "MongoPal",
 		Description: "Lightweight MongoDB Explorer",
 		Services:    []application.Service{application.NewService(app)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		ShouldQuit:  app.shouldQuit,
-	})
-	window := host.Window.NewWithOptions(application.WebviewWindowOptions{
+	}
+	windowOptions := application.WebviewWindowOptions{
 		Title:            "MongoPal",
 		URL:              startURL(runtime.GOOS, useDevServer),
 		Width:            1280,
 		Height:           800,
 		MinWidth:         800,
 		MinHeight:        600,
-		BackgroundColour: application.NewRGB(24, 24, 27),
+		BackgroundColour: application.NewRGB(23, 28, 30),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBar{AppearsTransparent: true, FullSizeContent: true},
 			Backdrop: application.MacBackdropTransparent,
 		},
-	})
+	}
+	configDir := prepareDesktop(app, &options, &windowOptions)
+	host := application.New(options)
+	window := host.Window.NewWithOptions(windowOptions)
 
 	// Closing the window and quitting the application are separate in Wails 3.
 	// Both must keep the webview alive until the editors have saved their drafts.
@@ -64,7 +66,7 @@ func main() {
 	app.state.Emitter = core.EventEmitterFunc(func(name string, data any) {
 		host.Event.Emit(name, data)
 	})
-	app.startup(storage.InitConfigDir())
+	app.startup(configDir)
 	host.OnShutdown(func() {
 		// The application context is already cancelled when shutdown starts.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

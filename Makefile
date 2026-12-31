@@ -27,6 +27,7 @@ export WAILS3 VERSION_LDFLAGS APP_VERSION
 # Help
 # ===========================================
 
+.PHONY: test-ui test-review test-native-smoke test-native-db ui-capture ui-preview ui-build ui-review
 help:
 	@echo ""
 	@echo "MongoPal - MongoDB GUI Explorer"
@@ -68,6 +69,13 @@ help:
 	@echo "  test-integration          Run all integration tests (requires Docker)"
 	@echo "  test-integration-go       Run Go integration tests only (requires Docker)"
 	@echo "  test-integration-frontend Run frontend integration tests only"
+	@echo "  test-review               Verify the offline screen report and all image assets"
+	@echo "  test-ui                   Exercise the app in Chromium and WebKit using sample data"
+	@echo "  test-native-db            Test the macOS app against a disposable MongoDB (Docker)"
+	@echo "  test-native-smoke         Test the packaged Wails app in an isolated macOS profile"
+	@echo "  ui-preview                Serve an isolated browser workbench on 127.0.0.1:4273"
+	@echo "  ui-capture                Save screenshots to frontend/test-results/screens"
+	@echo "  ui-review                 Pack the visual review into one portable HTML file"
 	@echo "  test-coverage             Run all tests with coverage reports"
 	@echo ""
 	@echo "Utilities:"
@@ -262,6 +270,32 @@ test-integration-go: frontend-dist-placeholder
 # Run frontend integration tests
 test-integration-frontend: generate
 	cd frontend && npm run test:integration
+
+# Opt-in UI tests use generated bindings with an isolated, in-memory transport.
+ui-build: generate
+	cd frontend && npm run ui:build
+
+ui-review:
+	node frontend/e2e/review.mjs --standalone
+
+test-review: ui-review
+	cd frontend && npm run test:review
+	cd frontend && npm run test:review -- --standalone
+
+test-ui: ui-build
+	cd frontend && npm run test:ui
+
+ui-preview: ui-build
+	cd frontend && npm run ui:preview
+
+ui-capture: ui-build
+	cd frontend && npm run ui:capture
+
+test-native-db: frontend-build
+	bash scripts/native-smoke.sh --database
+
+test-native-smoke: frontend-build
+	bash scripts/native-smoke.sh
 
 # Run all tests with coverage
 test-coverage: test-coverage-go test-coverage-frontend

@@ -1,4 +1,4 @@
-import { useState, useEffect, CSSProperties } from 'react'
+import { useState, useRef, useEffect, CSSProperties } from 'react'
 import { EventsOn } from './events'
 import Sidebar from './components/sidebar'
 import TabBar from './components/TabBar'
@@ -7,6 +7,7 @@ import DocumentEditView from './components/DocumentEditView'
 import SchemaView from './components/SchemaView'
 import IndexView from './components/IndexView'
 import { ConnectionFormV2 } from './components/connection-form/ConnectionFormV2'
+import type { ExtendedConnection } from './components/connection-form/connectionData'
 import Settings from './components/Settings'
 import KeyboardShortcuts from './components/KeyboardShortcuts'
 import PerformancePanel from './components/PerformancePanel'
@@ -17,16 +18,17 @@ import ImportDialog from './components/ImportDialog'
 import CollectionStatsModal from './components/CollectionStatsModal'
 import ServerInfoModal from './components/ServerInfoModal'
 import ConfirmDialog from './components/ConfirmDialog'
-import { useNotification, NotificationHistoryButton, NotificationHistoryDrawer } from './components/NotificationContext'
+import { useNotification, NotificationHistoryDrawer } from './components/NotificationContext'
 import { useConnection, SavedConnection } from './components/contexts/ConnectionContext'
 import { useTab } from './components/contexts/TabContext'
-import { useStatus } from './components/contexts/StatusContext'
-import { useOperation } from './components/contexts/OperationContext'
-import ExportManager from './components/ExportManager'
+import { useExportQueue } from './components/contexts/ExportQueueContext'
+import { AlertTriangle, PanelLeftOpen } from 'lucide-react'
+import { CollectionNavigation, StatusBar, Welcome } from './components/workspace/Workspace'
+import { useDialogFocus, hasModal } from './hooks/useDialogFocus'
 import type { WailsAppBindings } from './types/wails.d'
 
 // Constants
-const DEFAULT_SIDEBAR_WIDTH = 260
+const DEFAULT_SIDEBAR_WIDTH = 240
 const MIN_SIDEBAR_WIDTH = 200
 const MAX_SIDEBAR_WIDTH = 500
 
@@ -37,27 +39,17 @@ const go: WailsAppBindings | undefined = window.go?.main?.App
 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
 
 // Modal state types
-interface ExportModalState {
+interface TransferTarget {
   connectionId: string
   connectionName: string
   databaseName?: string
   collectionName?: string
-  visible: boolean
 }
 
-interface ZipImportModalState {
-  connectionId: string
-  connectionName: string
-  databaseName?: string
+interface TransferSession extends TransferTarget {
+  id: number
   visible: boolean
   filePath?: string
-}
-
-interface UnifiedImportModalState {
-  connectionId: string
-  connectionName: string
-  databaseName?: string
-  visible: boolean
 }
 
 interface StatsModalState {
@@ -92,12 +84,13 @@ function App(): JSX.Element {
     activeConnections,
     connect,
     deleteConnection,
+    moveConnectionToFolder,
     getConnectionById,
     loadConnections,
   } = useConnection()
 
-  const { documentCount, queryTime } = useStatus()
-  const { activeOperations } = useOperation()
+  const { exports, imports } = useExportQueue()
+  useDialogFocus()
 
   const {
     tabs,
@@ -123,12 +116,39 @@ function App(): JSX.Element {
   const [showKeyboardShortcuts, setShowKeyboardShortcuts] = useState<boolean>(false)
   const [showPerformance, setShowPerformance] = useState<boolean>(false)
   const [sidebarWidth, setSidebarWidth] = useState<number>(DEFAULT_SIDEBAR_WIDTH)
-  const [exportModal, setExportModal] = useState<ExportModalState | null>(null)
-  const [zipImportModal, setZipImportModal] = useState<ZipImportModalState | null>(null)
-  const [unifiedImportModal, setUnifiedImportModal] = useState<UnifiedImportModalState | null>(null)
+  const [exportModal, setExportModal] = useState<TransferSession | null>(null)
+  const [zipImportModal, setZipImportModal] = useState<TransferSession | null>(null)
+  const [unifiedImportModal, setUnifiedImportModal] = useState<TransferSession | null>(null)
   const [statsModal, setStatsModal] = useState<StatsModalState | null>(null)
   const [serverInfoModal, setServerInfoModal] = useState<ServerInfoModalState | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null)
+
+  const [explorerHidden, setExplorerHidden] = useState(false)
+  const [transfersOpen, setTransfersOpen] = useState(false)
+  const transferId = useRef(0)
+
+  // Reopen active operations with their original target and progress. Starting
+  // a fresh transfer always gets a new form, even on the same collection.
+  function showExport(target: TransferTarget) {
+    const live = exports.find(entry => entry.modalOpener)
+    if (live?.modalOpener) return live.modalOpener()
+    setExportModal({ ...target, id: ++transferId.current, visible: true })
+  }
+
+  function showImport(target: TransferTarget) {
+    if (imports.length) {
+      if (imports[0].modalOpener) imports[0].modalOpener()
+      else setTransfersOpen(true)
+      return
+    }
+    setZipImportModal(null)
+    setUnifiedImportModal({ ...target, id: ++transferId.current, visible: true })
+  }
+
+  function searchExplorer() {
+    setExplorerHidden(false)
+    requestAnimationFrame(() => document.getElementById('explorer-search')?.focus())
+  }
 
   // Listen for app warnings (e.g., keyring errors)
   useEffect(() => {
@@ -142,18 +162,17 @@ function App(): JSX.Element {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
+      if (e.defaultPrevented || hasModal()) return
       const modKey = isMac ? e.metaKey : e.ctrlKey
 
-      // Cmd+N: New document (if a tab is open)
-      if (e.key === 'n' && modKey && currentTab) {
+      if (e.key === 'k' && modKey && !e.altKey && !e.shiftKey) {
         e.preventDefault()
-        // Trigger insert in CollectionView - handled there
+        searchExplorer()
         return
       }
 
       // Cmd+Shift+W: Close all tabs
-      if (e.key === 'W' && modKey && e.shiftKey) {
+      if (e.key.toLowerCase() === 'w' && modKey && e.shiftKey) {
         e.preventDefault()
         closeAllTabs()
         return
@@ -174,14 +193,14 @@ function App(): JSX.Element {
       }
 
       // Cmd+Shift+]: Next tab
-      if (e.key === ']' && modKey && e.shiftKey) {
+      if ((e.key === ']' || e.key === '}') && modKey && e.shiftKey) {
         e.preventDefault()
         nextTab()
         return
       }
 
       // Cmd+Shift+[: Previous tab
-      if (e.key === '[' && modKey && e.shiftKey) {
+      if ((e.key === '[' || e.key === '{') && modKey && e.shiftKey) {
         e.preventDefault()
         previousTab()
         return
@@ -218,7 +237,7 @@ function App(): JSX.Element {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentTab, closeActiveTab, closeAllTabs, goToTab, nextTab, previousTab])
+  }, [closeActiveTab, closeAllTabs, goToTab, nextTab, previousTab])
 
   // Connection form actions
   const handleAddConnection = (connectAfterSave = false): void => {
@@ -242,14 +261,20 @@ function App(): JSX.Element {
     setShowConnectionForm(true)
   }
 
-  const handleSaveConnection = async (extendedConn: any): Promise<void> => {
+  const handleSaveConnection = async (extendedConn: ExtendedConnection): Promise<void> => {
     try {
-      // @ts-ignore - Wails binding
-      await window.go.main.App.SaveExtendedConnection(extendedConn)
+      if (!go?.SaveExtendedConnection) throw new Error('Connection service unavailable')
+      await go.SaveExtendedConnection(extendedConn)
 
+      // Saving an empty folder ID preserves an existing assignment. An
+      // explicit move is needed when the user chooses No folder.
+      if (editingConnection?.folderId && !extendedConn.folderId) {
+        await moveConnectionToFolder(extendedConn.id, null)
+      } else {
+        await loadConnections()
+      }
       setShowConnectionForm(false)
       setEditingConnection(null)
-      await loadConnections()
       if (saveAndConnect) {
         setConnectionToConnect(extendedConn.id)
       } else {
@@ -291,15 +316,15 @@ function App(): JSX.Element {
         {isMac && <div className="h-7 bg-surface-secondary titlebar-drag flex-shrink-0" />}
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center p-8 max-w-md">
-            <div className="text-red-500 text-4xl mb-4">⚠</div>
+            <AlertTriangle className="mx-auto text-error mb-4" size={32}/>
             <h1 className="text-xl font-semibold text-primary mb-2">
               Failed to Initialize
             </h1>
-            <p className="text-secondary mb-4">
+            <p className="text-text-secondary mb-4">
               The application backend failed to load. This usually means the Wails runtime
               didn't initialize properly.
             </p>
-            <p className="text-tertiary text-sm">
+            <p className="text-text-muted text-sm">
               Try restarting the application. If the problem persists, check the console for errors.
             </p>
           </div>
@@ -309,56 +334,68 @@ function App(): JSX.Element {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-surface">
-      {/* macOS title bar spacer - only needed on macOS for traffic light buttons */}
-      {isMac && <div className="h-7 bg-surface-secondary titlebar-drag flex-shrink-0" />}
-
-      {/* Main content */}
+    <div className="workbench" data-collapsed={explorerHidden}
+      style={{ '--preferred-width': sidebarWidth + 'px' } as CSSProperties}>
+      {isMac && <div className="mac-bar titlebar-drag" aria-hidden="true" />}
       <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar */}
-        <div
-          className="flex-shrink-0 border-r border-border overflow-hidden flex flex-col"
-          style={{ width: sidebarWidth }}
-        >
+        <div id="explorer" className="explorer-pane" style={{ display: explorerHidden ? 'none' : undefined }}>
           <Sidebar
+            onCollapse={() => setExplorerHidden(true)}
+            onNewConnection={() => handleAddConnection()}
+            onSettings={() => setShowSettings(true)}
+            transfersOpen={transfersOpen}
+            onTransfers={() => setTransfersOpen(open => !open)}
             onManageConnections={() => setShowConnectionManager(true)}
             onEditConnection={handleEditConnection}
             onDeleteConnection={handleDeleteConnection}
-            onExportDatabases={(connId: string, connName: string) => setExportModal({ connectionId: connId, connectionName: connName, visible: true })}
-            onImportDatabases={(connId: string, connName: string) => setUnifiedImportModal({ connectionId: connId, connectionName: connName, visible: true })}
-            onExportCollections={(connId: string, connName: string, dbName: string) => setExportModal({ connectionId: connId, connectionName: connName, databaseName: dbName, visible: true })}
-            onExportCollection={(connId: string, connName: string, dbName: string, collName: string) => setExportModal({ connectionId: connId, connectionName: connName, databaseName: dbName, collectionName: collName, visible: true })}
-            onImportCollections={(connId: string, connName: string, dbName: string) => setUnifiedImportModal({ connectionId: connId, connectionName: connName, databaseName: dbName, visible: true })}
+            onExportDatabases={(connectionId, connectionName) => showExport({ connectionId, connectionName })}
+            onImportDatabases={(connectionId, connectionName) => showImport({ connectionId, connectionName })}
+            onExportCollections={(connectionId, connectionName, databaseName) => showExport({ connectionId, connectionName, databaseName })}
+            onExportCollection={(connectionId, connectionName, databaseName, collectionName) => showExport({ connectionId, connectionName, databaseName, collectionName })}
+            onImportCollections={(connectionId, connectionName, databaseName) => showImport({ connectionId, connectionName, databaseName })}
             onShowStats={(connId: string, dbName: string, collName: string) => setStatsModal({ connectionId: connId, database: dbName, collection: collName })}
             onShowServerInfo={(connId: string, connName: string) => setServerInfoModal({ connectionId: connId, connectionName: connName })}
             onManageIndexes={(connId: string, dbName: string, collName: string) => openIndexTab(connId, dbName, collName)}
           />
+          <div
+            className="resizer resizer-horizontal"
+            role="separator"
+            aria-label="Explorer width"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+              event.preventDefault()
+              const step = event.key === 'ArrowRight' ? 12 : -12
+              setSidebarWidth(width => Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, width + step)))
+            }}
+            onPointerDown={e => {
+              if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId)
+            }}
+            onPointerMove={e => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+              setSidebarWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, e.clientX)))
+            }}
+          />
         </div>
 
-        {/* Resizer */}
-        <div
-          className="resizer resizer-horizontal"
-          onMouseDown={(e: React.MouseEvent) => {
-            const startX = e.clientX
-            const startWidth = sidebarWidth
-            const onMove = (e: MouseEvent): void => {
-              const newWidth = startWidth + (e.clientX - startX)
-              setSidebarWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, newWidth)))
-            }
-            const onUp = (): void => {
-              document.removeEventListener('mousemove', onMove)
-              document.removeEventListener('mouseup', onUp)
-            }
-            document.addEventListener('mousemove', onMove)
-            document.addEventListener('mouseup', onUp)
-          }}
-        />
-
-        {/* Main area */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Tab bar */}
-          <TabBar />
-
+        <main className="workbench-main">
+          <div className="workspace-tabs">
+            {explorerHidden && (
+              <button className="icon-btn mx-2" onClick={() => setExplorerHidden(false)}
+                title="Show explorer" aria-label="Show explorer" aria-controls="explorer">
+                <PanelLeftOpen size={16}/>
+              </button>
+            )}
+            <TabBar />
+          </div>
+          <CollectionNavigation onStats={() => {
+            if (currentTab) setStatsModal({ connectionId: currentTab.connectionId, database: currentTab.database, collection: currentTab.collection })
+          }}/>
           {/* Content area - render all tabs, hide inactive ones to preserve state */}
           <div className="flex-1 overflow-hidden relative">
             {tabs.map(tab => {
@@ -429,11 +466,10 @@ function App(): JSX.Element {
                       collection={tab.collection}
                       tabId={tab.id}
                       restored={tab.restored}
-                      onImport={() => setUnifiedImportModal({
+                      onImport={() => showImport({
                         connectionId: tab.connectionId,
                         connectionName: getConnectionById(tab.connectionId)?.name || 'Connection',
                         databaseName: tab.database,
-                        visible: true,
                       })}
                     />
                   </div>
@@ -441,135 +477,24 @@ function App(): JSX.Element {
               }
             })}
             {tabs.length === 0 && (
-              <div className="h-full flex items-center justify-center text-text-muted">
-                <div className="text-center">
-                  <p className="text-lg mb-2">No collection selected</p>
-                  <p className="text-sm">Select a collection from the sidebar to view documents</p>
-                </div>
-              </div>
+              <Welcome onAdd={() => handleAddConnection()} onManage={() => setShowConnectionManager(true)} onSearch={searchExplorer}/>
             )}
           </div>
-        </div>
+        </main>
       </div>
 
-      {/* Status bar */}
-      <div className="h-6 bg-surface-secondary border-t border-border flex items-center justify-between px-3 text-xs text-text-muted flex-shrink-0">
-        <div className="flex items-center gap-2 select-text">
-          {/* Connection info */}
-          {currentTab ? (
-            <>
-              <span className="text-text-muted" title="Active connection">
-                {getConnectionById(currentTab.connectionId)?.name || 'Unknown'}
-              </span>
-              <span className="text-text-dim">:</span>
-              <span title="Database and collection">
-                {currentTab.database}.{currentTab.collection}
-              </span>
-              {/* Document count for collection views */}
-              {currentTab.type === 'collection' && documentCount !== null && (
-                <>
-                  <span className="text-text-dim">|</span>
-                  <span title="Documents in result">
-                    {documentCount.toLocaleString()} doc{documentCount !== 1 ? 's' : ''}
-                  </span>
-                </>
-              )}
-              {/* Query time */}
-              {currentTab.type === 'collection' && queryTime !== null && (
-                <>
-                  <span className="text-text-dim">|</span>
-                  <span className="text-text-muted" title="Query execution time">
-                    {queryTime}ms
-                  </span>
-                </>
-              )}
-            </>
-          ) : (
-            <span>No selection</span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {/* Export manager */}
-          <ExportManager />
-          {/* Global operation indicator (bulk-delete only — exports/imports tracked in ExportManager) */}
-          {(() => {
-            const bulkDeleteOps = activeOperations.filter(op => op.type === 'bulk-delete')
-            return bulkDeleteOps.length > 0 ? (
-              <>
-                <div
-                  className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-hover/50 cursor-pointer hover:bg-surface-hover"
-                  onClick={() => {
-                    const op = bulkDeleteOps[0]
-                    if (op?.modalOpener) op.modalOpener()
-                  }}
-                  title={bulkDeleteOps.map(op => op.label).join(', ')}
-                >
-                  {/* Spinner */}
-                  <svg className="w-3 h-3 animate-spin text-primary" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                  {/* Label */}
-                  <span className="text-text-secondary max-w-[150px] truncate">
-                    {bulkDeleteOps[0].label}
-                  </span>
-                  {/* Progress percentage */}
-                  {bulkDeleteOps[0].progress !== null && (
-                    <span className="text-primary font-medium">
-                      {bulkDeleteOps[0].progress}%
-                    </span>
-                  )}
-                  {/* Additional operations count */}
-                  {bulkDeleteOps.length > 1 && (
-                    <span className="text-text-dim">
-                      +{bulkDeleteOps.length - 1}
-                    </span>
-                  )}
-                </div>
-                <span className="text-text-dim">|</span>
-              </>
-            ) : null
-          })()}
-          {/* Active connections count */}
-          <span className="text-text-muted" title="Number of active connections">
-            {activeConnections.length} connection{activeConnections.length !== 1 ? 's' : ''}
-          </span>
-          {/* Notification history button */}
-          <NotificationHistoryButton />
-          <button
-            className="p-1 rounded hover:bg-surface-hover hover:text-text-secondary"
-            onClick={() => setShowPerformance(true)}
-            title="Performance"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-            </svg>
-          </button>
-          <button
-            className="p-1 rounded hover:bg-surface-hover hover:text-text-secondary"
-            onClick={() => setShowKeyboardShortcuts(true)}
-            title="Keyboard Shortcuts (Cmd+?)"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </button>
-          <button
-            className="p-1 rounded hover:bg-surface-hover hover:text-text-secondary"
-            onClick={() => setShowSettings(true)}
-            title="Settings (Cmd+,)"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-          </button>
-        </div>
-      </div>
+      <StatusBar
+        explorerHidden={explorerHidden}
+        onSettings={() => setShowSettings(true)}
+        onPerformance={() => setShowPerformance(true)}
+        onShortcuts={() => setShowKeyboardShortcuts(true)}
+        transfersOpen={transfersOpen}
+        onTransfersOpenChange={setTransfersOpen}
+      />
 
       {/* Connection manager modal - kept mounted to preserve state */}
       {showConnectionManager && (
-        <div style={{ display: showConnectionForm ? 'none' : undefined }}>
+        <div hidden={showConnectionForm}>
           <ConnectionManager
             onAddConnection={handleAddConnection}
             onPasteUri={handlePasteUri}
@@ -585,6 +510,7 @@ function App(): JSX.Element {
           connection={editingConnection ?? undefined}
           folders={folders}
           onSave={handleSaveConnection}
+          onImported={loadConnections}
           openUriImport={openUriImport}
           saveAndConnect={saveAndConnect}
           onCancel={() => {
@@ -612,8 +538,10 @@ function App(): JSX.Element {
 
       {/* Export modal (databases, collections, or single collection) */}
       {exportModal && (
-        <div style={{ display: exportModal.visible ? undefined : 'none' }}>
+        <div hidden={!exportModal.visible}>
           <UnifiedExportModal
+            key={exportModal.id}
+            open={exportModal.visible}
             connectionId={exportModal.connectionId}
             connectionName={exportModal.connectionName}
             databaseName={exportModal.databaseName}
@@ -627,8 +555,12 @@ function App(): JSX.Element {
 
       {/* ZIP import modal (unified for both connection and database scope) */}
       {zipImportModal && (
-        <div style={{ display: zipImportModal.visible ? undefined : 'none' }}>
+        <div hidden={!zipImportModal.visible}>
           <UnifiedImportModal
+            key={zipImportModal.id}
+            protection={getConnectionById(zipImportModal.connectionId)}
+            connected={activeConnections.includes(zipImportModal.connectionId)}
+            readOnly={getConnectionById(zipImportModal.connectionId)?.readOnly}
             connectionId={zipImportModal.connectionId}
             connectionName={zipImportModal.connectionName}
             databaseName={zipImportModal.databaseName}
@@ -649,6 +581,10 @@ function App(): JSX.Element {
       {/* Unified import dialog (JSON, CSV, with ZIP delegation) */}
       {unifiedImportModal && (
         <ImportDialog
+          key={unifiedImportModal.id}
+          protection={getConnectionById(unifiedImportModal.connectionId)}
+          connected={activeConnections.includes(unifiedImportModal.connectionId)}
+          readOnly={getConnectionById(unifiedImportModal.connectionId)?.readOnly}
           open={unifiedImportModal.visible}
           connectionId={unifiedImportModal.connectionId}
           connectionName={unifiedImportModal.connectionName}
@@ -664,7 +600,7 @@ function App(): JSX.Element {
           onZipDetected={(filePath: string) => {
             const { connectionId, connectionName, databaseName } = unifiedImportModal
             setUnifiedImportModal(null)
-            setZipImportModal({ connectionId, connectionName, databaseName, visible: true, filePath })
+            setZipImportModal({ id: unifiedImportModal.id, connectionId, connectionName, databaseName, visible: true, filePath })
           }}
         />
       )}

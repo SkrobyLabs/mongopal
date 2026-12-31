@@ -137,6 +137,34 @@ describe('BulkActionBar', () => {
     })
   })
 
+  it('keeps read-only comparison and export available without exposing delete', () => {
+    const compare = vi.fn()
+    render(<BulkActionBar {...defaultProps} selectedCount={2} readOnly onCompare={compare} />)
+    expect(screen.queryByText('Delete')).not.toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Delete' })
+    fireEvent.keyDown(document, { key: 'Backspace' })
+    expect(defaultProps.onDelete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Compare'))
+    fireEvent.click(screen.getByText('Export'))
+    expect(compare).toHaveBeenCalledOnce()
+    expect(defaultProps.onExport).toHaveBeenCalledOnce()
+  })
+
+  it('reserves shortcuts for the active tab and yields to a visible confirmation', () => {
+    const { rerender } = render(<BulkActionBar {...defaultProps} active={false} />)
+    fireEvent.keyDown(document, { key: 'Delete' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(defaultProps.onDelete).not.toHaveBeenCalled()
+    expect(defaultProps.onClear).not.toHaveBeenCalled()
+    rerender(<><BulkActionBar {...defaultProps} /><div role="alertdialog" aria-modal="true" /></>)
+    const dialog = screen.getByRole('alertdialog')
+    vi.spyOn(dialog, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.keyDown(dialog, { key: 'Backspace' })
+    expect(defaultProps.onDelete).not.toHaveBeenCalled()
+    expect(defaultProps.onClear).not.toHaveBeenCalled()
+  })
+
   describe('loading states', () => {
     it('shows exporting state and disables button', () => {
       render(<BulkActionBar {...defaultProps} isExporting={true} />)

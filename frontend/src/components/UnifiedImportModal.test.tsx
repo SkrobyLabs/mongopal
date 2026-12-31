@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react'
 import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
-import UnifiedImportModal from './UnifiedImportModal'
+import UnifiedImportModal, { type UnifiedImportModalProps } from './UnifiedImportModal'
 
 // Event handlers storage - supports multiple handlers per event
 const eventHandlerMap: Record<string, ((data: unknown) => void)[]> = {}
@@ -102,19 +102,7 @@ afterEach(() => {
   delete (window as unknown as { go?: unknown }).go
 })
 
-interface RenderProps {
-  connectionId?: string
-  connectionName?: string
-  databaseName?: string
-  initialFilePath?: string
-  open?: boolean
-  onClose?: Mock
-  onHide?: Mock
-  onShow?: Mock
-  onComplete?: Mock
-}
-
-const renderModal = (props: RenderProps = {}) => {
+const renderModal = (props: Partial<UnifiedImportModalProps> = {}) => {
   const defaultProps = {
     connectionId: 'conn1',
     connectionName: 'Test Connection',
@@ -506,7 +494,7 @@ describe('UnifiedImportModal', () => {
           partialResult: { databases: [], documentsInserted: 50, documentsSkipped: 0, errors: [] },
           failedDatabase: 'db1',
           failedCollection: 'users',
-          remainingDatabases: ['db1', 'db2'],
+          remainingDatabases: ['db2'],
         })
       })
 
@@ -1043,5 +1031,208 @@ describe('UnifiedImportModal', () => {
       expect(onComplete).toHaveBeenCalled()
       expect(onClose).toHaveBeenCalled()
     })
+  })
+})
+
+describe('ZIP preview and execution safeguards', () => {
+  const result = { databases: [], documentsInserted: 12, documentsSkipped: 1, errors: null }
+  const button = (name: string) => screen.getByRole('button', { name })
+  const choose = async () => {
+    fireEvent.click(button('Select File'))
+    await screen.findByText('test-export.zip')
+  }
+  const preview = async () => {
+    await act(async () => { fireEvent.click(button('Preview Changes')) })
+    act(() => emitEvent('dryrun:complete', result))
+  }
+
+  it('disables replacement and skip imports when a preselected archive targets a read-only connection', async () => {
+    renderModal({ initialFilePath: '/tmp/test-export.zip', readOnly: true })
+    expect(await screen.findByText('test-export.zip')).toBeVisible()
+    expect(button('Preview Changes')).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    expect(button('Preview Changes')).toBeDisabled()
+    expect(mockDryRunImport).not.toHaveBeenCalled()
+    expect(mockImportDatabases).not.toHaveBeenCalled()
+  })
+
+  it('ignores late preview and import events without a matching active request', async () => {
+    renderModal()
+    await choose()
+    await act(async () => { fireEvent.click(button('Preview Changes')) })
+    fireEvent.click(button('Cancel Analysis'))
+    act(() => {
+      emitEvent('dryrun:complete', result)
+      emitEvent('import:complete', result)
+    })
+    expect(button('Preview Changes')).toBeEnabled()
+    expect(screen.queryByText('Will Insert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Import Complete')).not.toBeInTheDocument()
+  })
+
+  it('warns about collections absent from a whole-database archive and requires DELETE before proceeding', async () => {
+    renderModal({ protection: { requireDeleteConfirmation: true } })
+    await choose()
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    await preview()
+    expect(screen.getByText(/including collections missing from the archive/)).toBeVisible()
+    fireEvent.click(button('Drop & Import'))
+    const modal = within(screen.getByRole('alertdialog'))
+    expect(modal.getByText('db1')).toBeVisible()
+    expect(modal.getByText('db2')).toBeVisible()
+    expect(modal.getByText(/missing from the archive/)).toBeVisible()
+    const confirm = modal.getByRole('button', { name: 'Drop & Import' })
+    expect(confirm).toBeDisabled()
+    expect(mockImportDatabases).not.toHaveBeenCalled()
+    fireEvent.change(modal.getByRole('textbox'), { target: { value: 'DELETE' } })
+    fireEvent.click(confirm)
+    expect(mockImportDatabases).toHaveBeenCalledWith('conn1', {
+      databases: ['db1', 'db2'], mode: 'override', filePath: '/tmp/test-export.zip',
+    })
+  })
+
+  it('retains the selective scope and confirms only the remaining namespaces when skipping a failure', async () => {
+    renderModal()
+    await choose()
+    fireEvent.click(screen.getByLabelText('users'))
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    await preview()
+    fireEvent.click(button('Drop & Import'))
+    const first = within(screen.getByRole('alertdialog'))
+    expect(first.getByText('db1.orders')).toBeVisible()
+    expect(first.queryByText('db1.users')).not.toBeInTheDocument()
+    fireEvent.click(first.getByRole('button', { name: 'Drop & Import' }))
+    expect(mockImportSelectiveDatabases).toHaveBeenCalledWith('conn1', {
+      db1: ['orders'], db2: ['products', 'categories'],
+    }, 'override', '/tmp/test-export.zip')
+    act(() => emitEvent('import:error', {
+      error: 'Could not drop collection',
+      failedDatabase: 'db1', failedCollection: 'orders',
+      remainingDatabases: ['db2'], partialResult: result,
+    }))
+    expect(screen.getByText(/Stopped at db1.orders/)).toBeVisible()
+    fireEvent.click(button('Skip & Continue'))
+    const next = within(screen.getByRole('alertdialog'))
+    expect(next.queryByText('db1.orders')).not.toBeInTheDocument()
+    expect(next.getByText('db2.products')).toBeVisible()
+    expect(next.getByText('db2.categories')).toBeVisible()
+    expect(mockImportSelectiveDatabases).toHaveBeenCalledOnce()
+    fireEvent.click(next.getByRole('button', { name: 'Drop & Import' }))
+    expect(mockImportSelectiveDatabases).toHaveBeenLastCalledWith('conn1', {
+      db2: ['products', 'categories'],
+    }, 'override', '/tmp/test-export.zip')
+    expect(mockImportDatabases).not.toHaveBeenCalled()
+  })
+
+  it.each(['event', 'promise'])('records cancellation once when the %s arrives first', async first => {
+    const onComplete = vi.fn()
+    const cancelled = { ...result, cancelled: true }
+    let resolve!: (value: typeof cancelled) => void
+    mockImportDatabases.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    renderModal({ onComplete })
+    await choose()
+    await preview()
+    fireEvent.click(button('Import'))
+    fireEvent.click(button('Cancel'))
+    expect(mockCancelImport).toHaveBeenCalledOnce()
+
+    const event = () => emitEvent('import:cancelled', cancelled)
+    const promise = () => resolve(cancelled)
+    const [early, late] = first === 'event' ? [event, promise] : [promise, event]
+    await act(async () => { early() })
+    expect(screen.getByText('Import Cancelled')).toBeVisible()
+    expect(screen.getByText('12')).toBeVisible()
+    await act(async () => { late() })
+    expect(screen.queryByText('Import Complete')).not.toBeInTheDocument()
+    expect(onComplete).toHaveBeenCalledOnce()
+  })
+
+  it('retries just the last failed database when its error reaches the promise first', async () => {
+    const failure = {
+      errorId: 'attempt-1', error: 'Connection closed', failedDatabase: 'db2',
+      failedCollection: 'products', partialResult: result,
+    }
+    const onComplete = vi.fn()
+    mockImportDatabases.mockRejectedValueOnce(Object.assign(new Error(failure.error), {
+      cause: { importFailure: failure },
+    }))
+    renderModal({ onComplete })
+    await choose()
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    await preview()
+    fireEvent.click(button('Drop & Import'))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Drop & Import' }))
+    expect(await screen.findByText('Stopped at db2.products.')).toBeVisible()
+    expect(screen.queryByText('Skip & Continue')).not.toBeInTheDocument()
+    expect(onComplete).toHaveBeenCalledOnce()
+
+    fireEvent.click(button('Retry'))
+    const confirm = within(screen.getByRole('alertdialog'))
+    expect(confirm.getByText('db2')).toBeVisible()
+    expect(confirm.queryByText('db1')).not.toBeInTheDocument()
+    fireEvent.click(confirm.getByRole('button', { name: 'Drop & Import' }))
+    expect(mockImportDatabases).toHaveBeenLastCalledWith('conn1', {
+      databases: ['db2'], mode: 'override', filePath: '/tmp/test-export.zip',
+    })
+    act(() => emitEvent('import:error', failure))
+    expect(screen.getByText('Import progress')).toBeVisible()
+    expect(onComplete).toHaveBeenCalledOnce()
+    act(() => emitEvent('import:complete', result))
+    expect(screen.getByText('Import Complete')).toBeVisible()
+    expect(onComplete).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries the failed and unattempted selections when the event precedes the rejection', async () => {
+    const failure = {
+      errorId: 'attempt-1', error: 'Connection closed', failedDatabase: 'db1',
+      failedCollection: 'orders', remainingDatabases: ['db2'], partialResult: result,
+    }
+    let reject!: (reason: Error) => void
+    mockImportSelectiveDatabases.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+    const onComplete = vi.fn()
+    renderModal({ onComplete })
+    await choose()
+    fireEvent.click(screen.getByLabelText('users'))
+    await preview()
+    fireEvent.click(button('Import'))
+    act(() => emitEvent('import:error', failure))
+    expect(screen.getByText('Remaining databases: db2')).toBeVisible()
+    fireEvent.click(button('Retry'))
+    expect(mockImportSelectiveDatabases).toHaveBeenLastCalledWith('conn1', {
+      db1: ['orders'], db2: ['products', 'categories'],
+    }, 'skip', '/tmp/test-export.zip')
+    await act(async () => { reject(new Error(failure.error)) })
+    expect(screen.getByText('Import progress')).toBeVisible()
+    expect(onComplete).toHaveBeenCalledOnce()
+  })
+
+  it('resets replacement mode and collection choices when the source changes', async () => {
+    renderModal({ databaseName: 'db1' })
+    await choose()
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'db2' } })
+    expect(screen.getByLabelText('Keep Existing (Skip)')).toBeChecked()
+    expect(screen.queryByText('orders')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('products')).toBeChecked()
+    fireEvent.click(button('Preview Changes'))
+    await screen.findByText('Will Insert')
+    expect(mockDryRunImportCollections).toHaveBeenCalledWith('conn1', 'db1', {
+      sourceDatabase: 'db2', collections: ['products', 'categories'], mode: 'skip', filePath: '/tmp/test-export.zip',
+    })
+  })
+
+  it('handles promise and event completion once and keeps the first report intact', async () => {
+    const onComplete = vi.fn()
+    mockDryRunImport.mockResolvedValue(result)
+    mockImportDatabases.mockResolvedValue(result)
+    renderModal({ onComplete })
+    await choose()
+    fireEvent.click(button('Preview Changes'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    await screen.findByText('Import Complete')
+    act(() => emitEvent('import:complete', { ...result, documentsInserted: 999 }))
+    expect(screen.queryByText('999')).not.toBeInTheDocument()
+    expect(screen.getByText('12')).toBeVisible()
+    expect(onComplete).toHaveBeenCalledOnce()
   })
 })

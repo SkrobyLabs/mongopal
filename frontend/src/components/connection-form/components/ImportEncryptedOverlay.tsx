@@ -1,85 +1,115 @@
-import React, { useState } from 'react';
+import { useState } from 'react'
+import { Check, CircleAlert, Download, LoaderCircle } from 'lucide-react'
+import { displayError } from '../connectionData'
+import { importURIs, type ImportOutcome } from '../connectionImport'
+import { Notice } from './ConnectionControls'
+import { FormatPicker, ShareSheet, type Format } from './ShareSheet'
 
-interface ImportEncryptedOverlayProps {
-  onImport: (bundleJSON: string, key: string) => Promise<void>;
-  onClose: () => void;
+interface ImportProps {
+  initialFormat?: Format
+  onImport: (bundle: string, key: string) => Promise<ImportOutcome[] | null | void>
+  onImported?: (multiple?: boolean) => void
+  onClose: () => void
 }
 
-export default function ImportEncryptedOverlay({
-  onImport,
-  onClose,
-}: ImportEncryptedOverlayProps): React.ReactElement {
-  const [bundle, setBundle] = useState('');
-  const [key, setKey] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
+export default function ImportEncryptedOverlay({ onImport, onImported, onClose, initialFormat = 'encrypted' }: ImportProps) {
+  const [format, setFormat] = useState<Format>(initialFormat)
+  const [uris, setURIs] = useState('')
+  const [bundle, setBundle] = useState('')
+  const [key, setKey] = useState('')
+  const [error, setError] = useState('')
+  const [outcomes, setOutcomes] = useState<ImportOutcome[]>([])
+  const [busy, setBusy] = useState(false)
+  const encrypted = format === 'encrypted'
+  const ready = encrypted ? !!bundle.trim() && !!key.trim() : !!uris.trim()
+  const succeeded = outcomes.filter(item => !item.error).length
 
-  const handleImport = async () => {
-    setError(null);
-    setImporting(true);
+  async function submit() {
+    if (busy || !ready) return
+    setBusy(true)
+    setError('')
     try {
-      await onImport(bundle.trim(), key.trim());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const results = encrypted ? await onImport(bundle.trim(), key.trim()) : await importURIs(uris.trim())
+      if (results && (encrypted || results.length > 1)) {
+        setOutcomes(results)
+        if (results.some(item => !item.error)) onImported?.(true)
+      } else if (results?.[0]?.error) {
+        setError(results[0].error)
+      } else {
+        onImported?.(false)
+      }
+    } catch (reason) {
+      setError(displayError(reason, encrypted ? 'Could not import the bundle. Check its key and contents.' : 'Could not import the connection. Check the URI.'))
     } finally {
-      setImporting(false);
+      setBusy(false)
     }
-  };
+  }
 
   return (
-    <div className="absolute inset-0 z-10 bg-black/60 flex items-center justify-center p-6">
-      <div className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-lg p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium text-text">Import Encrypted Connection</h3>
-          <button onClick={onClose} className="text-text-muted hover:text-text text-lg leading-none">
-            ✕
+    <ShareSheet title="Import Connections" onClose={onClose} busy={busy} importing footer={
+      outcomes.length ? (
+        <>
+          <button className="btn btn-secondary" onClick={() => {
+            setURIs(''); setKey(''); setBundle(''); setOutcomes([])
+          }}>Import more</button>
+          <button className="btn btn-primary" onClick={onClose}>Done</button>
+        </>
+      ) : (
+        <>
+          <button className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" onClick={submit} disabled={!ready || busy}>
+            {busy ? <LoaderCircle className="animate-spin" size={15} /> : <Download size={15} />}
+            {encrypted ? busy ? 'Decrypting...' : 'Decrypt & Import' : busy ? 'Importing...' : 'Import from URI'}
           </button>
+        </>
+      )
+    }>
+      {outcomes.length ? (
+        <div className="connection-outcomes" role="status">
+          <strong>Imported {succeeded} of {outcomes.length} connections</strong>
+          <ul className="connection-section">
+            {outcomes.map((item, index) => (
+              <li key={index}>
+                {item.error ? <CircleAlert size={15} className="text-error" /> : <Check size={15} className="text-primary" />}
+                <span>{item.name}{item.error && ` · ${item.error}`}</span>
+              </li>
+            ))}
+          </ul>
         </div>
-
-        {/* Bundle input */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-text-secondary">Encrypted Bundle</label>
-          <textarea
-            value={bundle}
-            onChange={e => { setBundle(e.target.value); setError(null); }}
-            className="w-full h-24 px-3 py-2 bg-surface border border-border rounded-md text-text font-mono text-xs resize-none focus:outline-none focus:ring-2 focus:ring-primary"
-            placeholder='Paste the encrypted bundle here'
-            autoFocus
-          />
-        </div>
-
-        {/* Key input */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-text-secondary">Decryption Key</label>
-          <input
-            type="text"
-            value={key}
-            onChange={e => { setKey(e.target.value); setError(null); }}
-            className="w-full px-3 py-2 bg-surface border border-border rounded-md text-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-            placeholder="Paste the decryption key here"
-          />
-        </div>
-
-        {error && (
-          <p className="text-xs text-error">{error}</p>
-        )}
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            onClick={onClose}
-            className="px-3 py-1.5 text-sm text-text-muted hover:text-text transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleImport}
-            disabled={!bundle.trim() || !key.trim() || importing}
-            className="px-3 py-1.5 text-sm bg-primary hover:bg-primary/80 text-white rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {importing ? 'Decrypting...' : 'Decrypt & Import'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+      ) : (
+        <>
+          <FormatPicker format={format} onChange={next => { setError(''); setFormat(next) }} disabled={busy} />
+          {encrypted ? (
+            <>
+              <label className="connection-field">
+                Encrypted Bundle
+                <textarea className="input font-mono" rows={4} data-dialog-initial disabled={busy} spellCheck={false}
+                  value={bundle} onChange={event => { setError(''); setBundle(event.target.value) }}
+                  placeholder="Paste a single bundle or a bulk export JSON..." />
+              </label>
+              <label className="connection-field">
+                Decryption Key(s)
+                <textarea className="input font-mono connection-masked" rows={2} autoComplete="off" disabled={busy}
+                  value={key} onChange={event => { setError(''); setKey(event.target.value) }}
+                  placeholder="Single key, or one per line: Name: key" spellCheck={false} />
+              </label>
+              <Notice tone="private">Use the key sent separately from the bundle. Each imported connection is saved with a new ID.</Notice>
+            </>
+          ) : (
+            <>
+              <label className="connection-field">
+                Connection URI
+                <textarea className="input font-mono connection-masked" rows={4} data-dialog-initial autoComplete="off" spellCheck={false}
+                  placeholder="mongodb://localhost:27017 or paste multiple URIs..." disabled={busy}
+                  value={uris} onChange={event => { setError(''); setURIs(event.target.value) }} />
+                <p className="text-text-muted">Paste one URI per line. A preceding // comment supplies a name.</p>
+              </label>
+              <Notice tone="private">URIs can contain passwords. The input is masked and each connection is saved on import.</Notice>
+            </>
+          )}
+          {error && <Notice tone="error">{error}</Notice>}
+        </>
+      )}
+    </ShareSheet>
+  )
 }

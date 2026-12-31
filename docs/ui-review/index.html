@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>MongoPal · Screen review</title>
+  <link rel="stylesheet" href="review.css">
+  <script src="inventory.js" defer></script>
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6m10-16-6 6m-4 4-6 6"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-4v.5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  </svg>
+  <aside id="sidebar">
+    <header class="brand">
+      <svg viewBox="0 0 26 28" width="27" height="30" aria-hidden="true">
+        <path fill="#59bf9f" d="M1 16.5 13 23l12-6.5v4L13 27 1 20.5z"/>
+        <path fill="#8de0bf" d="M1 10 13 16.5 25 10v4l-12 6.5L1 14z"/>
+        <path fill="#c2f5de" d="M1 7 13 .5 25 7l-12 6.5z"/>
+      </svg>
+      <div>MongoPal<small>Screen review</small></div>
+      <button id="dismiss" class="mobile icon" aria-label="Close screen list"><svg><use href="#close"/></svg></button>
+    </header>
+    <label class="search"><svg><use href="#search"/></svg>
+      <input id="filter" type="search" placeholder="Find a screen" aria-label="Find a screen">
+      <kbd>/</kbd>
+    </label>
+    <nav aria-label="Screens"></nav>
+    <div class="count" role="status"></div>
+  </aside>
+  <main>
+    <div class="page">
+      <header class="head">
+        <button id="open" class="mobile icon" aria-label="Open screen list" aria-controls="sidebar" aria-expanded="false">
+          <svg><use href="#list"/></svg>
+        </button>
+        <span class="eyebrow" id="group"></span>
+        <div class="tools">
+          <button id="rationale" class="soft"><svg><use href="#info"/></svg>Design decision</button>
+          <span id="position"></span>
+          <button class="prev icon" title="Previous screen" aria-label="Previous screen"><svg><use href="#next"/></svg></button>
+          <button class="next icon" title="Next screen" aria-label="Next screen"><svg><use href="#next"/></svg></button>
+        </div>
+      </header>
+      <h1></h1>
+      <p id="note"></p>
+      <div class="compare-tools">
+        <div class="seg" id="layout" role="group" aria-label="Comparison layout">
+          <button data-mode="pair" aria-pressed="true">Side by side</button>
+          <button data-mode="slider" aria-pressed="false">Reveal</button>
+          <button data-mode="solo" aria-pressed="false">After only</button>
+        </div>
+          <div class="selectors">
+            <label class="variant">Compare
+              <select id="reference">
+                <option value="before">Before</option>
+                <optgroup label="Proposals"></optgroup>
+              </select>
+            </label>
+            <label class="variant">After
+              <select id="variant">
+                <option value="after">Dark · 1280 × 800</option>
+                <option value="light">Light · 1280 × 800</option>
+                <option value="compact">Compact · 800 × 600</option>
+              </select>
+            </label>
+          </div>
+      </div>
+      <section id="comparison" aria-label="Before and after"></section>
+      <div class="caption">
+        <span>Captured in the running React app with sample data</span>
+        <span id="source"></span>
+      </div>
+      <section id="proposals">
+        <div class="subhead">
+          <h2>Original proposals</h2>
+          <span>4 Astra · 3 Claude Opus</span>
+        </div>
+        <p id="approach"></p>
+        <div class="concepts"></div>
+      </section>
+      <footer>
+        <span>Use <kbd>←</kbd> <kbd>→</kbd> to browse. Open an image to compare it at full size.</span>
+        <a id="continue" href="#">Next screen</a>
+      </footer>
+    </div>
+  </main>
+  <dialog id="zoom" aria-label="Full-size screenshot">
+    <div class="zoom-head">
+      <button class="prev icon" aria-label="Previous image"><svg><use href="#next"/></svg></button>
+      <button class="next icon" aria-label="Next image"><svg><use href="#next"/></svg></button>
+      <strong id="zoom-title" aria-live="polite"></strong>
+      <button class="icon" id="actual" aria-pressed="false" aria-label="Actual size" title="Actual size"><svg><use href="#expand"/></svg></button>
+      <button class="icon" aria-label="Close image" data-close autofocus><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="zoom-body"><img alt=""></div>
+  </dialog>
+  <dialog id="decision" aria-labelledby="decision-heading">
+    <button class="icon" aria-label="Close design decision" data-close autofocus><svg><use href="#close"/></svg></button>
+    <div class="eyebrow">Selection process</div>
+    <h2 id="decision-heading">Why Atlas won</h2>
+    <p>Four independent Astra designers and three Claude Opus designers each proposed a complete set of 68 screens. A new reviewer from each model family ranked the seven systems. Both chose Atlas. A final Astra session made the implementation decision.</p>
+    <p>Atlas gave the active database a permanent home in the pine explorer and kept the query, Run and results together. Orbit contributed dark surfaces and selection feedback, Carbon compact paging, Opal full-height comparisons, and Slate connection rows and schema bars.</p>
+    <table>
+      <caption>Independent rankings, with 1 as the first choice</caption>
+      <thead><tr><th>Proposal</th><th>Astra</th><th>Opus</th><th>Final use</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>What changed in implementation</h3>
+    <p>The desktop keeps its native window controls, saved themes, editing safeguards and actual keyboard shortcuts. The grid uses BSON types and preserves value precision. The permanent side rails and inspectors were set aside to leave more room for data at 800 × 600.</p>
+    <h3>How to read the images</h3>
+    <p>The 476 concepts are static proposals. Their values and controls illustrate design ideas. The before and after images use the same browser journeys and fictional Northstar data, starting from the Wails 3 migration. They show the app’s webview content without the operating system’s window frame.</p>
+    <p>The browser build runs the production React components and generated bindings with a local test transport. A separate macOS smoke check exercises the Wails runtime, theme persistence and shutdown. An additional run opens a collection, creates a compound index and checks the field order directly in a disposable MongoDB 7 instance.</p>
+  </dialog>
+</body>
+</html>

@@ -1,591 +1,232 @@
-import { ChangeEvent, useRef } from 'react';
-import type { ConnectionFormData } from '../ConnectionFormTypes';
-import type { ValidationError } from '../ConnectionFormTypes';
-import { FieldWithError } from '../components/FieldWithError';
-import { PasswordField } from '../components/PasswordField';
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { Check, FolderOpen, X } from 'lucide-react'
+import type { ConnectionFormData, ValidationError } from '../ConnectionFormTypes'
+import { FieldWithError } from '../components/FieldWithError'
+import { PasswordField } from '../components/PasswordField'
+import { Notice, Toggle } from '../components/ConnectionControls'
 
 interface NetworkTabProps {
-  data: ConnectionFormData;
-  errors: ValidationError[];
-  onChange: (updates: Partial<ConnectionFormData>) => void;
-  sshPasswordExists?: boolean;
-  onLoadSSHPassword?: () => Promise<string>;
-  sshPassphraseExists?: boolean;
-  onLoadSSHPassphrase?: () => Promise<string>;
-  socks5PasswordExists?: boolean;
-  onLoadSOCKS5Password?: () => Promise<string>;
-  tlsKeyPasswordExists?: boolean;
-  onLoadTLSKeyPassword?: () => Promise<string>;
-  showAdvanced?: boolean;
-  onEnableAdvanced?: () => void;
+  data: ConnectionFormData
+  errors: ValidationError[]
+  onChange: (updates: Partial<ConnectionFormData>) => void
+  sshPasswordExists?: boolean
+  onLoadSSHPassword?: () => Promise<string>
+  sshPassphraseExists?: boolean
+  onLoadSSHPassphrase?: () => Promise<string>
+  socks5PasswordExists?: boolean
+  onLoadSOCKS5Password?: () => Promise<string>
+  tlsKeyPasswordExists?: boolean
+  onLoadTLSKeyPassword?: () => Promise<string>
+  showAdvanced?: boolean
+  onEnableAdvanced?: () => void
 }
 
-export function NetworkTab({
-  data,
-  errors,
-  onChange,
-  sshPasswordExists,
-  onLoadSSHPassword,
-  sshPassphraseExists,
-  onLoadSSHPassphrase,
-  socks5PasswordExists,
-  onLoadSOCKS5Password,
-  tlsKeyPasswordExists,
-  onLoadTLSKeyPassword,
-  showAdvanced,
-  onEnableAdvanced,
-}: NetworkTabProps) {
-  const getError = (field: string) => errors.find(e => e.field === field && e.severity === 'error')?.message;
-  const getWarning = (field: string) => errors.find(e => e.field === field && e.severity === 'warning')?.message;
+interface FileFieldProps {
+  field: 'tlsCACert' | 'tlsClientCert' | 'tlsClientKey' | 'sshPrivateKey'
+  label: string
+  value?: string
+  onChange: (value: string) => void
+  error?: string
+}
 
-  const sshKeyInputRef = useRef<HTMLInputElement>(null);
-  const caCertInputRef = useRef<HTMLInputElement>(null);
-  const clientCertInputRef = useRef<HTMLInputElement>(null);
-  const clientKeyInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileRead = async (e: ChangeEvent<HTMLInputElement>, field: keyof ConnectionFormData) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+function FileField({ field, label, value, onChange, error }: FileFieldProps) {
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [readError, setReadError] = useState(false)
+  const key = field === 'tlsClientKey' || field === 'sshPrivateKey'
+  const id = `field-${field}`
+  async function read(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    event.target.value = ''
+    setReadError(false)
     try {
-      const content = await file.text();
-      onChange({ [field]: content });
-    } catch (error) {
-      console.error('Failed to read file:', error);
+      const text = await file.text()
+      if (text.trim()) onChange(text)
+      else setReadError(true)
+    } catch {
+      setReadError(true)
     }
-  };
-
+  }
   return (
-    <div className="space-y-4 p-4">
-      {/* Advanced sections hint */}
-      {!showAdvanced && (
-        <div className="p-4 bg-surface/50 border border-border rounded-md">
-          <p className="text-sm text-text-muted">
-            TLS/SSL, SSH tunnels, and SOCKS5 proxy settings are available in{' '}
-            <button
-              onClick={onEnableAdvanced}
-              className="text-primary hover:text-primary/80 underline"
-            >
-              Advanced Options
-            </button>
-            .
-          </p>
-        </div>
-      )}
+    <div className="connection-field">
+      <label htmlFor={id}>{label}{field === 'sshPrivateKey' && <span className="text-error ml-1">*</span>}</label>
+      <div className="flex items-center gap-2">
+        <input type="file" className="hidden" ref={fileInput} onChange={read}
+          accept={key ? '.pem,.key' : '.pem,.crt,.cer'} aria-label={label} />
+        <button className="input connection-browse" id={id} onClick={() => fileInput.current?.click()}
+          aria-label={`${value ? (key ? 'Key loaded' : 'Certificate loaded') : 'Choose file'} · ${label}`}>
+          {value ? <><Check size={15} className="text-primary" />{key ? 'Key loaded' : 'Certificate loaded'}</>
+            : <><FolderOpen size={15} /> Choose file</>}
+        </button>
+        {value && <button className="icon-btn" title={`Clear ${label}`} onClick={() => { setReadError(false); onChange('') }}>
+          <X size={15} />
+        </button>}
+      </div>
+      {(readError || error) && <p className="text-error" role="alert">{readError ? 'Could not read this file.' : error}</p>}
+    </div>
+  )
+}
 
-      {/* TLS/SSL Section (Advanced) */}
-      {showAdvanced && (
-      <div className="border-b border-border pb-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-semibold text-text">TLS/SSL</h3>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input
-              type="checkbox"
-              checked={data.tlsEnabled}
-              onChange={e => onChange({ tlsEnabled: e.target.checked })}
-              className="sr-only peer"
-              data-testid="tls-enabled"
-            />
-            <div className="w-11 h-6 bg-surface-hover peer-focus:ring-2 peer-focus:ring-primary rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-            <span className="sr-only">Enable TLS/SSL</span>
-          </label>
-        </div>
+interface NetworkOptionProps {
+  label: string
+  description?: string
+  field: string
+  testId?: string
+  checked: boolean
+  onChange: (enabled: boolean) => void
+  children: ReactNode
+}
 
-        {data.tlsEnabled && (
-          <div className="space-y-4 pl-4 border-l-2 border-primary/30">
-            {/* Allow Invalid Certificates */}
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="tlsInsecure"
-                checked={data.tlsInsecure}
-                onChange={e => onChange({ tlsInsecure: e.target.checked })}
-                className="w-4 h-4 bg-surface border-border rounded focus:ring-2 focus:ring-primary"
-              />
-              <label htmlFor="tlsInsecure" className="text-sm text-text-secondary">
-                Allow invalid certificates (insecure)
-              </label>
+function NetworkOption({ label, description, checked, field, testId, onChange, children }: NetworkOptionProps) {
+  return (
+    <section className="connection-network-option">
+      <label htmlFor={`field-${field}`}>
+        <span>
+          <strong>{label}</strong>
+          {description && <span className="block text-xs text-text-muted">{description}</span>}
+        </span>
+        <Toggle field={field} checked={checked} label={`Enable ${label}`} testId={testId} onChange={onChange} />
+      </label>
+      {checked && <div className="connection-stack">{children}</div>}
+    </section>
+  )
+}
+
+const timeouts = [
+  ['connectTimeout', 'Connect Timeout'],
+  ['socketTimeout', 'Socket Timeout'],
+  ['serverSelectionTimeout', 'Server Selection Timeout'],
+] as const
+
+export function NetworkTab({
+  data, errors, onChange, sshPasswordExists, onLoadSSHPassword, sshPassphraseExists, onLoadSSHPassphrase,
+  socks5PasswordExists, onLoadSOCKS5Password, tlsKeyPasswordExists, onLoadTLSKeyPassword, showAdvanced, onEnableAdvanced,
+}: NetworkTabProps) {
+  const issue = (field: string) => errors.find(error => error.field === field)?.message
+  return (
+    <div className="connection-stack">
+      {!showAdvanced ? (
+        <Notice>To configure TLS/SSL, SSH tunnels or a SOCKS5 proxy, enable{' '}
+          <button className="underline font-semibold" onClick={onEnableAdvanced}>Advanced Options</button>.
+        </Notice>
+      ) : (
+        <div className="connection-section">
+          <NetworkOption field="tlsEnabled" label="TLS/SSL" testId="tls-enabled" checked={data.tlsEnabled}
+            description="Encrypt traffic to the server. Use a PEM certificate and private key for mutual TLS." onChange={tlsEnabled => onChange({ tlsEnabled })}>
+            <div className="connection-grid three">
+              <FileField label="CA Certificate" field="tlsCACert" value={data.tlsCACert}
+                onChange={tlsCACert => onChange({ tlsCACert })} />
+              <FileField label="Client Certificate" field="tlsClientCert" value={data.tlsClientCert}
+                onChange={tlsClientCert => onChange({ tlsClientCert })} />
+              <FileField label="Client Key" field="tlsClientKey" value={data.tlsClientKey}
+                onChange={tlsClientKey => onChange({ tlsClientKey })} />
             </div>
-            {data.tlsInsecure && getWarning('tlsInsecure') && (
-              <p className="text-xs text-yellow-400 ml-6 flex items-center gap-1">
-                <span className="inline-block w-1 h-1 rounded-full bg-yellow-400" />
-                {getWarning('tlsInsecure')}
-              </p>
-            )}
-
-            {/* CA Certificate */}
-            <FieldWithError
-              label="CA Certificate"
-              helpText="Certificate Authority certificate (PEM format)"
-            >
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={data.tlsCACert ? '✓ Certificate loaded' : ''}
-                  readOnly
-                  placeholder="No certificate"
-                  className="flex-1 px-3 py-2 bg-surface border border-border rounded-md text-text"
-                />
-                <input
-                  ref={caCertInputRef}
-                  type="file"
-                  accept=".pem,.crt,.cer"
-                  onChange={e => handleFileRead(e, 'tlsCACert')}
-                  className="hidden"
-                />
-                <button
-                  onClick={() => caCertInputRef.current?.click()}
-                  className="px-4 py-2 bg-surface-hover hover:bg-surface-active text-text text-sm rounded-md transition-colors"
-                >
-                  Browse
-                </button>
-                {data.tlsCACert && (
-                  <button
-                    onClick={() => onChange({ tlsCACert: '' })}
-                    className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                    title="Clear certificate"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </FieldWithError>
-
-            {/* Client Certificate */}
-            <FieldWithError
-              label="Client Certificate"
-              helpText="Client certificate for mutual TLS (PEM format)"
-            >
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={data.tlsClientCert ? '✓ Certificate loaded' : ''}
-                  readOnly
-                  placeholder="No certificate"
-                  className="flex-1 px-3 py-2 bg-surface border border-border rounded-md text-text"
-                />
-                <input
-                  ref={clientCertInputRef}
-                  type="file"
-                  accept=".pem,.crt,.cer"
-                  onChange={e => handleFileRead(e, 'tlsClientCert')}
-                  className="hidden"
-                />
-                <button
-                  onClick={() => clientCertInputRef.current?.click()}
-                  className="px-4 py-2 bg-surface-hover hover:bg-surface-active text-text text-sm rounded-md transition-colors"
-                >
-                  Browse
-                </button>
-                {data.tlsClientCert && (
-                  <button
-                    onClick={() => onChange({ tlsClientCert: '' })}
-                    className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                    title="Clear certificate"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </FieldWithError>
-
-            {/* Client Key */}
-            <FieldWithError
-              label="Client Key"
-              helpText="Private key for client certificate (PEM format)"
-            >
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={data.tlsClientKey ? '✓ Key loaded' : ''}
-                  readOnly
-                  placeholder="No key"
-                  className="flex-1 px-3 py-2 bg-surface border border-border rounded-md text-text"
-                />
-                <input
-                  ref={clientKeyInputRef}
-                  type="file"
-                  accept=".pem,.key"
-                  onChange={e => handleFileRead(e, 'tlsClientKey')}
-                  className="hidden"
-                />
-                <button
-                  onClick={() => clientKeyInputRef.current?.click()}
-                  className="px-4 py-2 bg-surface-hover hover:bg-surface-active text-text text-sm rounded-md transition-colors"
-                >
-                  Browse
-                </button>
-                {data.tlsClientKey && (
-                  <button
-                    onClick={() => onChange({ tlsClientKey: '' })}
-                    className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                    title="Clear key"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </FieldWithError>
-
-            {/* Client Key Password */}
             {data.tlsClientKey && (
-              <FieldWithError
-                label="Client Key Password"
-                helpText="Password for encrypted private key (if required)"
-              >
-                <PasswordField
-                  value={data.tlsClientKeyPassword || ''}
-                  onChange={value => onChange({ tlsClientKeyPassword: value })}
-                  className="w-full px-2 py-1.5 pr-10 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  placeholder="••••••••"
-                  autoComplete="new-password"
-                  passwordExists={tlsKeyPasswordExists}
-                  onLoadPassword={onLoadTLSKeyPassword}
-                />
+              <FieldWithError field="tlsClientKeyPassword" label="Client Key Password"
+                helpText={tlsKeyPasswordExists ? 'Leave blank to keep the saved password.' : 'Required for an encrypted private key.'}>
+                <PasswordField value={data.tlsClientKeyPassword || ''} onChange={tlsClientKeyPassword => onChange({ tlsClientKeyPassword })}
+                  passwordExists={tlsKeyPasswordExists} onLoadPassword={onLoadTLSKeyPassword} />
               </FieldWithError>
             )}
-          </div>
-        )}
-      </div>
-      )}
-
-      {/* SSH Tunnel Section (Advanced) */}
-      {showAdvanced && (
-      <div className="border-b border-border pb-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-semibold text-text">SSH Tunnel</h3>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input
-              type="checkbox"
-              checked={data.sshEnabled}
-              onChange={e => onChange({ sshEnabled: e.target.checked })}
-              className="sr-only peer"
-              data-testid="ssh-enabled"
-            />
-            <div className="w-11 h-6 bg-surface-hover peer-focus:ring-2 peer-focus:ring-primary rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-            <span className="sr-only">Enable SSH Tunnel</span>
-          </label>
-        </div>
-
-        {data.sshEnabled && (
-          <div className="space-y-4 pl-4 border-l-2 border-primary/30">
-            {getWarning('sshEnabled') && (
-              <div className="p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-md">
-                <p className="text-sm text-yellow-300">{getWarning('sshEnabled')}</p>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-4">
-              <FieldWithError
-                label="SSH Host"
-                error={getError('sshHost')}
-                required
-              >
-                <input
-                  type="text"
-                  value={data.sshHost || ''}
-                  onChange={e => onChange({ sshHost: e.target.value })}
-                  className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  placeholder="ssh.example.com"
-                  data-testid="ssh-host"
-                  id="field-sshHost"
-                />
+            <label className="connection-check">
+              <input type="checkbox" id="field-tlsInsecure" checked={data.tlsInsecure}
+                onChange={event => onChange({ tlsInsecure: event.target.checked })} />
+              Allow invalid certificates (insecure)
+            </label>
+            {issue('tlsInsecure') && <Notice tone="warning">{issue('tlsInsecure')}</Notice>}
+          </NetworkOption>
+          <NetworkOption field="sshEnabled" label="SSH Tunnel" testId="ssh-enabled" checked={data.sshEnabled}
+            onChange={sshEnabled => onChange({ sshEnabled })}>
+            {issue('sshEnabled') && <Notice tone="warning">{issue('sshEnabled')}</Notice>}
+            <div className="connection-host">
+              <FieldWithError field="sshHost" label="SSH Host" errors={errors} required>
+                <input className="input" value={data.sshHost ?? ''} onChange={event => onChange({ sshHost: event.target.value })}
+                  placeholder="ssh.example.com" data-testid="ssh-host" spellCheck={false} />
               </FieldWithError>
-
-              <FieldWithError
-                label="SSH Port"
-                error={getError('sshPort')}
-                required
-              >
-                <input
-                  type="number"
-                  value={data.sshPort}
-                  onChange={e => onChange({ sshPort: parseInt(e.target.value, 10) || 22 })}
-                  className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  min={1}
-                  max={65535}
-                  id="field-sshPort"
-                />
+              <FieldWithError field="sshPort" label="SSH Port" errors={errors} required>
+                <input className="input" type="number" min={1} max={65535} value={data.sshPort || ''}
+                  onChange={event => onChange({ sshPort: Number(event.target.value) })} />
               </FieldWithError>
             </div>
-
-            <FieldWithError
-              label="SSH Username"
-              error={getError('sshUser')}
-              required
-            >
-              <input
-                type="text"
-                value={data.sshUser || ''}
-                onChange={e => onChange({ sshUser: e.target.value })}
-                className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                placeholder="ubuntu"
-                id="field-sshUser"
-              />
-            </FieldWithError>
-
-            {/* SSH Auth Method - Radio Button Group pattern (exclusive selection) */}
-            <FieldWithError label="Authentication Method" required>
-              <div className="flex gap-2 p-1 bg-surface rounded-lg" role="radiogroup">
-                {(['password', 'privatekey'] as const).map(method => (
-                  <button
-                    key={method}
-                    onClick={() => onChange({ sshAuthMethod: method })}
-                    className={`
-                      flex-1 px-4 py-2 rounded-md text-sm font-medium transition-colors
-                      ${data.sshAuthMethod === method
-                        ? 'bg-white text-background'
-                        : 'text-text-muted hover:text-text hover:bg-surface-hover'
-                      }
-                    `}
-                    role="radio"
-                    aria-checked={data.sshAuthMethod === method}
-                  >
-                    {method === 'password' ? 'Password' : 'Private Key'}
-                  </button>
-                ))}
-              </div>
-            </FieldWithError>
-
-            {data.sshAuthMethod === 'password' ? (
-              <FieldWithError
-                label="SSH Password"
-                error={getError('sshPassword')}
-                required
-              >
-                <PasswordField
-                  value={data.sshPassword || ''}
-                  onChange={value => onChange({ sshPassword: value })}
-                  className="w-full px-2 py-1.5 pr-10 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  placeholder="••••••••"
-                  autoComplete="new-password"
-                  passwordExists={sshPasswordExists}
-                  onLoadPassword={onLoadSSHPassword}
-                />
+            <div className="connection-grid">
+              <FieldWithError field="sshUser" label="SSH Username" errors={errors} required>
+                <input className="input" value={data.sshUser ?? ''} onChange={event => onChange({ sshUser: event.target.value })}
+                  placeholder="ubuntu" autoComplete="off" spellCheck={false} />
               </FieldWithError>
-            ) : (
-              <>
-                <FieldWithError
-                  label="SSH Private Key"
-                  error={getError('sshPrivateKey')}
-                  helpText="OpenSSH or PEM format private key"
-                  required
-                >
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={data.sshPrivateKey ? '✓ Key loaded' : ''}
-                      readOnly
-                      placeholder="No key"
-                      className="flex-1 px-3 py-2 bg-surface border border-border rounded-md text-text"
-                    />
-                    <input
-                      ref={sshKeyInputRef}
-                      type="file"
-                      accept=".pem,.key"
-                      onChange={e => handleFileRead(e, 'sshPrivateKey')}
-                      className="hidden"
-                    />
-                    <button
-                      onClick={() => sshKeyInputRef.current?.click()}
-                      className="px-4 py-2 bg-surface-hover hover:bg-surface-active text-text text-sm rounded-md transition-colors"
-                    >
-                      Browse
-                    </button>
-                    {data.sshPrivateKey && (
-                      <button
-                        onClick={() => onChange({ sshPrivateKey: '' })}
-                        className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                        title="Clear key"
-                      >
-                        ✕
-                      </button>
-                    )}
+              <FieldWithError field="sshAuthMethod" label="Authentication Method" required>
+                <select className="input" value={data.sshAuthMethod}
+                  onChange={event => onChange({ sshAuthMethod: event.target.value as ConnectionFormData['sshAuthMethod'] })}>
+                  <option value="password">Password</option>
+                  <option value="privatekey">Private Key</option>
+                </select>
+              </FieldWithError>
+              {data.sshAuthMethod === 'password' ? (
+                <FieldWithError field="sshPassword" label="SSH Password" errors={errors} required={!sshPasswordExists}
+                  helpText={sshPasswordExists ? 'Leave blank to keep the saved password.' : undefined}>
+                  <PasswordField value={data.sshPassword || ''} onChange={sshPassword => onChange({ sshPassword })}
+                    passwordExists={sshPasswordExists} onLoadPassword={onLoadSSHPassword} />
+                </FieldWithError>
+              ) : (
+                <>
+                  <div className="connection-field">
+                    <FileField field="sshPrivateKey" label="SSH Private Key" value={data.sshPrivateKey}
+                      onChange={sshPrivateKey => onChange({ sshPrivateKey })} error={issue('sshPrivateKey')} />
+                    <p className="text-xs text-text-muted">Choose an OpenSSH or PEM private key.</p>
                   </div>
-                </FieldWithError>
-
-                {data.sshPrivateKey && (
-                  <FieldWithError
-                    label="Key Passphrase"
-                    helpText="Leave empty if key is not encrypted"
-                  >
-                    <PasswordField
-                      value={data.sshPassphrase || ''}
-                      onChange={value => onChange({ sshPassphrase: value })}
-                      className="w-full px-2 py-1.5 pr-10 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                      placeholder="••••••••"
-                      autoComplete="new-password"
-                      passwordExists={sshPassphraseExists}
-                      onLoadPassword={onLoadSSHPassphrase}
-                    />
-                  </FieldWithError>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      )}
-
-      {/* SOCKS5 Proxy Section (Advanced) */}
-      {showAdvanced && (
-      <div className="border-b border-border pb-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-semibold text-text">SOCKS5 Proxy</h3>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input
-              type="checkbox"
-              checked={data.socks5Enabled}
-              onChange={e => onChange({ socks5Enabled: e.target.checked })}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-surface-hover peer-focus:ring-2 peer-focus:ring-primary rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-            <span className="sr-only">Enable SOCKS5 Proxy</span>
-          </label>
-        </div>
-
-        {data.socks5Enabled && (
-          <div className="space-y-4 pl-4 border-l-2 border-primary/30">
-            <div className="grid grid-cols-2 gap-4">
-              <FieldWithError
-                label="Proxy Host"
-                error={getError('socks5Host')}
-                required
-              >
-                <input
-                  type="text"
-                  value={data.socks5Host || ''}
-                  onChange={e => onChange({ socks5Host: e.target.value })}
-                  className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  placeholder="proxy.example.com"
-                  id="field-socks5Host"
-                />
+                  {data.sshPrivateKey && (
+                    <FieldWithError field="sshPassphrase" label="Key Passphrase"
+                      helpText={sshPassphraseExists ? 'Leave blank to keep the saved passphrase.' : 'Required for an encrypted private key.'}>
+                      <PasswordField value={data.sshPassphrase || ''} onChange={sshPassphrase => onChange({ sshPassphrase })}
+                        passwordExists={sshPassphraseExists} onLoadPassword={onLoadSSHPassphrase} />
+                    </FieldWithError>
+                  )}
+                </>
+              )}
+            </div>
+          </NetworkOption>
+          <NetworkOption field="socks5Enabled" label="SOCKS5 Proxy" checked={data.socks5Enabled}
+            onChange={socks5Enabled => onChange({ socks5Enabled })}>
+            <div className="connection-host">
+              <FieldWithError field="socks5Host" label="Proxy Host" errors={errors} required>
+                <input className="input" value={data.socks5Host ?? ''} onChange={event => onChange({ socks5Host: event.target.value })}
+                  placeholder="proxy.example.com" spellCheck={false} />
               </FieldWithError>
-
-              <FieldWithError
-                label="Proxy Port"
-                error={getError('socks5Port')}
-                required
-              >
-                <input
-                  type="number"
-                  value={data.socks5Port}
-                  onChange={e => onChange({ socks5Port: parseInt(e.target.value, 10) || 1080 })}
-                  className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  min={1}
-                  max={65535}
-                  id="field-socks5Port"
-                />
+              <FieldWithError field="socks5Port" label="Proxy Port" errors={errors} required>
+                <input className="input" type="number" value={data.socks5Port || ''} min={1} max={65535}
+                  onChange={event => onChange({ socks5Port: Number(event.target.value) })} />
               </FieldWithError>
             </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="socks5RequiresAuth"
-                checked={data.socks5RequiresAuth}
-                onChange={e => onChange({ socks5RequiresAuth: e.target.checked })}
-                className="w-4 h-4 bg-surface border-border rounded focus:ring-2 focus:ring-primary"
-              />
-              <label htmlFor="socks5RequiresAuth" className="text-sm text-text-secondary">
-                Proxy requires authentication
-              </label>
-            </div>
-
+            <label className="connection-check">
+              <input type="checkbox" checked={data.socks5RequiresAuth} onChange={event => onChange({ socks5RequiresAuth: event.target.checked })} />
+              Proxy requires authentication
+            </label>
             {data.socks5RequiresAuth && (
-              <div className="space-y-4 pl-4 border-l-2 border-primary/20">
-                <FieldWithError
-                  label="Proxy Username"
-                  error={getError('socks5User')}
-                  required
-                >
-                  <input
-                    type="text"
-                    value={data.socks5User || ''}
-                    onChange={e => onChange({ socks5User: e.target.value })}
-                    className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                    placeholder="proxyuser"
-                    id="field-socks5User"
-                  />
+              <div className="connection-grid">
+                <FieldWithError field="socks5User" label="Proxy Username" errors={errors} required>
+                  <input className="input" value={data.socks5User ?? ''} onChange={event => onChange({ socks5User: event.target.value })}
+                    placeholder="proxyuser" autoComplete="off" spellCheck={false} />
                 </FieldWithError>
-
-                <FieldWithError
-                  label="Proxy Password"
-                  error={getError('socks5Password')}
-                  required
-                >
-                  <PasswordField
-                    value={data.socks5Password || ''}
-                    onChange={value => onChange({ socks5Password: value })}
-                    className="w-full px-2 py-1.5 pr-10 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                    placeholder="••••••••"
-                    autoComplete="new-password"
-                    passwordExists={socks5PasswordExists}
-                    onLoadPassword={onLoadSOCKS5Password}
-                  />
+                <FieldWithError field="socks5Password" label="Proxy Password" errors={errors} required={!socks5PasswordExists}
+                  helpText={socks5PasswordExists ? 'Leave blank to keep the saved password.' : undefined}>
+                  <PasswordField value={data.socks5Password || ''} onChange={socks5Password => onChange({ socks5Password })}
+                    passwordExists={socks5PasswordExists} onLoadPassword={onLoadSOCKS5Password} />
                 </FieldWithError>
               </div>
             )}
-          </div>
-        )}
-      </div>
-
+          </NetworkOption>
+        </div>
       )}
-
-      {/* Timeouts Section (always visible) */}
       <div>
-        <h3 className="text-base font-semibold text-text mb-4">Timeouts</h3>
-        <div className="space-y-4">
-          <FieldWithError
-            label="Connect Timeout"
-            error={getError('connectTimeout')}
-            helpText="Maximum time to wait for initial connection (seconds)"
-          >
-            <input
-              type="number"
-              value={data.connectTimeout}
-              onChange={e => onChange({ connectTimeout: parseInt(e.target.value, 10) || 10 })}
-              className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              min={0}
-              max={300}
-              id="field-connectTimeout"
-            />
-          </FieldWithError>
-
-          <FieldWithError
-            label="Socket Timeout"
-            error={getError('socketTimeout')}
-            helpText="Maximum time to wait for socket operations (seconds)"
-          >
-            <input
-              type="number"
-              value={data.socketTimeout}
-              onChange={e => onChange({ socketTimeout: parseInt(e.target.value, 10) || 30 })}
-              className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              min={0}
-              max={300}
-              id="field-socketTimeout"
-            />
-          </FieldWithError>
-
-          <FieldWithError
-            label="Server Selection Timeout"
-            error={getError('serverSelectionTimeout')}
-            helpText="Maximum time to wait for server selection (seconds)"
-          >
-            <input
-              type="number"
-              value={data.serverSelectionTimeout}
-              onChange={e => onChange({ serverSelectionTimeout: parseInt(e.target.value, 10) || 30 })}
-              className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              min={0}
-              max={300}
-              id="field-serverSelectionTimeout"
-            />
-          </FieldWithError>
+        <h3 className="font-semibold mb-2">Timeouts <span className="text-text-muted text-xs font-normal">(seconds)</span></h3>
+        <div className="connection-grid three">
+          {timeouts.map(([field, label]) => (
+            <FieldWithError key={field} field={field} label={label} errors={errors}>
+              <input className="input" type="number" min={0} max={300} step="any" value={data[field]}
+                onChange={event => onChange({ [field]: Number(event.target.value) })} />
+            </FieldWithError>
+          ))}
         </div>
       </div>
     </div>
-  );
+  )
 }

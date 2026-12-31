@@ -2,11 +2,15 @@ package database
 
 import (
 	"fmt"
+	"math"
+	"sort"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
+	"github.com/peternagy/mongopal/internal/bsonutil"
 	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
 )
@@ -75,54 +79,114 @@ func (s *Service) ListIndexes(connID, dbName, collName string) ([]types.IndexInf
 
 	var indexes []types.IndexInfo
 	for cursor.Next(ctx) {
-		var result bson.M
-		if err := cursor.Decode(&result); err != nil {
-			continue
+		index, err := readIndex(cursor.Current, indexSizes, indexStats)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read index: %w", err)
 		}
+		indexes = append(indexes, index)
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, fmt.Errorf("failed to list indexes: %w", err)
+	}
+	return indexes, nil
+}
 
-		name, _ := result["name"].(string)
-		unique, _ := result["unique"].(bool)
-		sparse, _ := result["sparse"].(bool)
-
-		// Parse TTL
-		var ttl int64
-		if expireAfter, ok := result["expireAfterSeconds"].(int32); ok {
-			ttl = int64(expireAfter)
-		} else if expireAfter, ok := result["expireAfterSeconds"].(int64); ok {
-			ttl = expireAfter
+// Keep the ordered key document intact. Decoding into a map here would lose
+// the difference between {a: 1, b: -1} and {b: -1, a: 1}.
+func readIndex(raw bson.Raw, sizes, usage map[string]int64) (types.IndexInfo, error) {
+	var spec struct {
+		Name                    string `bson:"name"`
+		Keys                    bson.D `bson:"key"`
+		Version                 int    `bson:"v"`
+		Unique                  bool   `bson:"unique"`
+		Sparse                  bool   `bson:"sparse"`
+		ExpireAfterSeconds      *int64 `bson:"expireAfterSeconds"`
+		PartialFilterExpression bson.M `bson:"partialFilterExpression"`
+	}
+	if err := bson.Unmarshal(raw, &spec); err != nil {
+		return types.IndexInfo{}, err
+	}
+	size, hasSize := sizes[spec.Name]
+	count, hasUsage := usage[spec.Name]
+	index := types.IndexInfo{
+		Name:                    spec.Name,
+		Keys:                    make(map[string]int),
+		KeyTypes:                make(map[string]string),
+		Version:                 spec.Version,
+		Unique:                  spec.Unique || spec.Name == "_id_",
+		Sparse:                  spec.Sparse,
+		PartialFilterExpression: spec.PartialFilterExpression,
+		Size:                    size,
+		SizeUnavailable:         !hasSize,
+		UsageCount:              count,
+		UsageAvailable:          hasUsage,
+	}
+	if spec.ExpireAfterSeconds != nil {
+		index.TTL = *spec.ExpireAfterSeconds
+		index.HasTTL = true
+	}
+	for _, field := range spec.Keys {
+		index.KeyOrder = append(index.KeyOrder, field.Key)
+		if kind, ok := field.Value.(string); ok {
+			index.KeyTypes[field.Key] = kind
+			// Keep the legacy text key marker for older clients.
+			index.Keys[field.Key] = 0
+		} else {
+			index.Keys[field.Key] = int(bsonutil.ToInt64(field.Value))
 		}
+	}
+	return index, nil
+}
 
-		keys := make(map[string]int)
-		if keyDoc, ok := result["key"].(bson.M); ok {
-			for k, v := range keyDoc {
-				switch val := v.(type) {
-				case int32:
-					keys[k] = int(val)
-				case int64:
-					keys[k] = int(val)
-				case float64:
-					keys[k] = int(val)
-				case string:
-					// Text indexes have "text" as value
-					if val == "text" {
-						keys[k] = 0 // Use 0 to indicate text index
-					}
-				}
-			}
+func indexModel(keys map[string]int, opts types.IndexOptions) (mongo.IndexModel, error) {
+	if len(keys) == 0 {
+		return mongo.IndexModel{}, fmt.Errorf("index keys cannot be empty")
+	}
+	order := opts.KeyOrder
+	if len(order) == 0 {
+		// Older clients supply only a map. Give them a stable fallback.
+		for field := range keys {
+			order = append(order, field)
 		}
-
-		indexes = append(indexes, types.IndexInfo{
-			Name:       name,
-			Keys:       keys,
-			Unique:     unique,
-			Sparse:     sparse,
-			TTL:        ttl,
-			Size:       indexSizes[name],
-			UsageCount: indexStats[name],
-		})
+		sort.Strings(order)
+	}
+	if len(keys) != len(order) {
+		return mongo.IndexModel{}, fmt.Errorf("key order must include each index field once")
+	}
+	seen := make(map[string]bool, len(keys))
+	keysDoc := make(bson.D, 0, len(keys))
+	for _, field := range order {
+		direction, ok := keys[field]
+		if !ok || seen[field] || field == "" || strings.ContainsRune(field, '\x00') {
+			return mongo.IndexModel{}, fmt.Errorf("invalid or duplicate index field %q", field)
+		}
+		if direction != 1 && direction != -1 {
+			return mongo.IndexModel{}, fmt.Errorf("invalid index direction for %q", field)
+		}
+		seen[field] = true
+		keysDoc = append(keysDoc, bson.E{Key: field, Value: direction})
 	}
 
-	return indexes, nil
+	indexOpts := options.Index().SetBackground(opts.Background)
+	if opts.Unique {
+		indexOpts.SetUnique(true)
+	}
+	if opts.Sparse {
+		indexOpts.SetSparse(true)
+	}
+	if opts.ExpireAfterSeconds < 0 || opts.ExpireAfterSeconds > math.MaxInt32 {
+		return mongo.IndexModel{}, fmt.Errorf("TTL must be between 0 and %d seconds", math.MaxInt32)
+	}
+	if opts.ExpireAfterSeconds > 0 {
+		if len(keys) != 1 {
+			return mongo.IndexModel{}, fmt.Errorf("TTL requires a single index field")
+		}
+		indexOpts.SetExpireAfterSeconds(int32(opts.ExpireAfterSeconds))
+	}
+	if opts.Name != "" {
+		indexOpts.SetName(opts.Name)
+	}
+	return mongo.IndexModel{Keys: keysDoc, Options: indexOpts}, nil
 }
 
 // CreateIndex creates a new index on a collection.
@@ -130,52 +194,20 @@ func (s *Service) CreateIndex(connID, dbName, collName string, keys map[string]i
 	if err := ValidateDatabaseAndCollection(dbName, collName); err != nil {
 		return err
 	}
-
-	if len(keys) == 0 {
-		return fmt.Errorf("index keys cannot be empty")
-	}
-
-	client, err := s.state.GetClient(connID)
+	model, err := indexModel(keys, opts)
 	if err != nil {
 		return err
 	}
-
+	client, err := s.state.GetWriteClient(connID)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := core.ContextWithTimeout()
 	defer cancel()
-
-	coll := client.Database(dbName).Collection(collName)
-
-	// Build the index keys document
-	keysDoc := bson.D{}
-	for field, order := range keys {
-		keysDoc = append(keysDoc, bson.E{Key: field, Value: order})
-	}
-
-	// Build index options
-	indexOpts := options.Index()
-	if opts.Unique {
-		indexOpts.SetUnique(true)
-	}
-	if opts.Sparse {
-		indexOpts.SetSparse(true)
-	}
-	if opts.ExpireAfterSeconds > 0 {
-		indexOpts.SetExpireAfterSeconds(int32(opts.ExpireAfterSeconds))
-	}
-	if opts.Name != "" {
-		indexOpts.SetName(opts.Name)
-	}
-
-	indexModel := mongo.IndexModel{
-		Keys:    keysDoc,
-		Options: indexOpts,
-	}
-
-	_, err = coll.Indexes().CreateOne(ctx, indexModel)
+	_, err = client.Database(dbName).Collection(collName).Indexes().CreateOne(ctx, model)
 	if err != nil {
 		return fmt.Errorf("failed to create index: %w", err)
 	}
-
 	return nil
 }
 
@@ -193,7 +225,7 @@ func (s *Service) DropIndex(connID, dbName, collName, indexName string) error {
 		return fmt.Errorf("cannot drop the default _id index")
 	}
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}

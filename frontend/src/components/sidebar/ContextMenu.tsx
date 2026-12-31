@@ -1,139 +1,125 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { ChevronRight } from 'lucide-react'
 import type { ContextMenuItem } from './types'
 
-// =============================================================================
-// SubmenuPopover
-// =============================================================================
-
-export function SubmenuPopover({ children }: { children: React.ReactNode }): React.ReactElement {
-  const submenuRef = useRef<HTMLDivElement>(null)
-  const [flipToLeft, setFlipToLeft] = useState(false)
-
-  useLayoutEffect(() => {
-    const el = submenuRef.current
-    if (el) {
-      const rect = el.getBoundingClientRect()
-      setFlipToLeft(rect.right > window.innerWidth)
-    }
-  }, [])
-
-  return (
-    <div
-      ref={submenuRef}
-      className={`absolute ${flipToLeft ? 'right-full' : 'left-full'} top-0 bg-surface border border-border rounded-lg shadow-xl py-1 min-w-[160px] -mt-1 ml-0`}
-    >
-      {children}
-    </div>
-  )
-}
-
-// =============================================================================
-// ContextMenuItems
-// =============================================================================
-
-export function ContextMenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose: () => void }): React.ReactElement {
-  const [openSubmenu, setOpenSubmenu] = useState<number | null>(null)
-
-  return (
-    <>
-      {items.map((item, idx) => {
-        if (item.type === 'separator') {
-          return <div key={idx} className="border-t border-border my-1" />
-        }
-        if (item.children) {
-          return (
-            <div
-              key={idx}
-              className="relative"
-              onMouseEnter={() => setOpenSubmenu(idx)}
-              onMouseLeave={() => setOpenSubmenu(null)}
-            >
-              <button
-                className="context-menu-item w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-text-light hover:bg-surface-hover"
-              >
-                {item.label}
-                <span className="ml-auto text-xs text-text-dim">&#9656;</span>
-              </button>
-              {openSubmenu === idx && (
-                <SubmenuPopover>
-                  <ContextMenuItems items={item.children} onClose={onClose} />
-                </SubmenuPopover>
-              )}
-            </div>
-          )
-        }
-        return (
-          <button
-            key={idx}
-            className={`context-menu-item w-full px-3 py-1.5 text-left text-sm flex items-center gap-2
-              ${item.danger ? 'text-error hover:bg-error-dark/30' : ''}
-              ${item.disabled
-                ? 'text-text-dim cursor-not-allowed'
-                : item.danger ? '' : 'text-text-light hover:bg-surface-hover'}`}
-            onClick={() => {
-              if (!item.disabled) {
-                item.onClick?.()
-                onClose()
-              }
-            }}
-            disabled={item.disabled}
-          >
-            {item.label}
-            {item.shortcut && (
-              <span className="ml-auto text-xs text-text-dim">{item.shortcut}</span>
-            )}
-          </button>
-        )
-      })}
-    </>
-  )
-}
-
-// =============================================================================
-// ContextMenu
-// =============================================================================
-
-interface ContextMenuProps {
+interface MenuProps {
   x: number
   y: number
   items: ContextMenuItem[]
   onClose: () => void
 }
 
-export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): React.ReactElement {
-  const menuRef = useRef<HTMLDivElement>(null)
+interface Submenu {
+  index: number
+  trigger: HTMLButtonElement
+  keyboard: boolean
+}
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent): void => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose()
-      }
-    }
-    const handleEscape = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    document.addEventListener('keydown', handleEscape)
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside)
-      document.removeEventListener('keydown', handleEscape)
-    }
-  }, [onClose])
+function Menu({ x, y, items, onClose, parent, back }: MenuProps & { parent?: Submenu; back?: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [submenu, setSubmenu] = useState<Submenu>()
+  const buttons = () => Array.from(ref.current!.querySelectorAll<HTMLButtonElement>(':scope > div > [role=menuitem]:enabled'))
 
-  const adjustedStyle: React.CSSProperties = {
-    position: 'fixed',
-    left: x,
-    top: y,
-    zIndex: 1000,
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const rect = el.getBoundingClientRect()
+    const origin = parent?.trigger.getBoundingClientRect()
+    const left = origin && x + rect.width > window.innerWidth - 6 ? origin.left - rect.width : x
+    el.style.left = Math.max(6, Math.min(left, window.innerWidth - rect.width - 6)) + 'px'
+    el.style.top = Math.max(6, Math.min(y, window.innerHeight - rect.height - 6)) + 'px'
+    if (!parent || parent.keyboard) buttons()[0]?.focus({ preventScroll: true })
+  }, [x, y, parent])
+
+  const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const options = buttons()
+    const index = options.findIndex(el => el === document.activeElement)
+    const trigger = options[index]
+    switch (event.key) {
+      case 'ArrowDown': options[(index + 1) % options.length]?.focus(); break
+      case 'ArrowUp': options[(index + options.length - 1) % options.length]?.focus(); break
+      case 'Home': options[0]?.focus(); break
+      case 'End': options[options.length - 1]?.focus(); break
+      case 'ArrowRight':
+        if (trigger?.hasAttribute('aria-haspopup')) {
+          setSubmenu({ index: Number(trigger.dataset.index), trigger, keyboard: true })
+        }
+        break
+      case 'ArrowLeft': back?.(); break
+      case 'Escape': (back ?? onClose)(); break
+      case 'Tab': onClose(); break
+      default: return
+    }
+    event.preventDefault()
+    event.stopPropagation()
   }
 
   return (
-    <div
-      ref={menuRef}
-      className="bg-surface border border-border rounded-lg shadow-xl py-1 min-w-[180px]"
-      style={adjustedStyle}
-    >
-      <ContextMenuItems items={items} onClose={onClose} />
+    <div role="menu" ref={ref} className="popover-panel workspace-menu" onKeyDown={handleKeys}>
+      {items.map((item, index) => {
+        if (item.type === 'separator') return <div role="separator" key={index}/>
+        const expanded = submenu?.index === index
+        const bounds = expanded && submenu.trigger.getBoundingClientRect()
+        return (
+          <div key={index} onMouseLeave={() => { if (expanded && !submenu.keyboard) setSubmenu(undefined) }}>
+            <button role="menuitem" type="button" tabIndex={-1}
+              aria-haspopup={item.children ? 'menu' : undefined}
+              aria-expanded={item.children ? expanded : undefined}
+              className={item.danger ? 'menu-danger' : ''}
+              data-index={index} disabled={item.disabled}
+              onMouseEnter={e => setSubmenu(item.children ? { index, trigger: e.currentTarget, keyboard: false } : undefined)}
+              onClick={e => {
+                if (item.children) setSubmenu({ index, trigger: e.currentTarget, keyboard: true })
+                else {
+                  onClose()
+                  item.onClick?.()
+                }
+              }}>
+              {item.icon ? <item.icon size={15}/> : <span className="w-[15px]"/>}
+              {item.label}
+              {item.children && <ChevronRight className="ml-auto" size={14}/>}
+              {item.shortcut && <kbd className="ml-auto text-xs text-text-muted">{item.shortcut}</kbd>}
+            </button>
+            {item.children && bounds && (
+              <Menu x={bounds.right - 2} y={bounds.top - 5} parent={submenu}
+                items={item.children} onClose={onClose} back={() => {
+                  submenu.trigger.focus()
+                  setSubmenu(undefined)
+                }}/>
+            )}
+          </div>
+        )
+      })}
     </div>
+  )
+}
+
+export function ContextMenu(props: MenuProps) {
+  const { onClose } = props
+  const container = useRef<HTMLDivElement>(null)
+  const [opener] = useState(() => document.activeElement as HTMLElement | null)
+
+  useEffect(() => {
+    const outside = (e: MouseEvent) => {
+      if (!container.current?.contains(e.target as Node)) onClose()
+    }
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('click', outside)
+    window.addEventListener('resize', onClose)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('click', outside)
+      window.removeEventListener('resize', onClose)
+    }
+  }, [onClose])
+
+  return createPortal(
+    <div ref={container} onContextMenu={e => e.preventDefault()}>
+      <Menu {...props} onClose={() => {
+        onClose()
+        opener?.focus({ preventScroll: true })
+      }}/>
+    </div>,
+    document.body
   )
 }

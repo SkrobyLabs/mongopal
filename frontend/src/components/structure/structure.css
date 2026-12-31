@@ -1,0 +1,188 @@
+.structure-pane {
+  container: structure / inline-size;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  background: var(--color-background);
+}
+
+.structure-message {
+  display: flex;
+  flex-flow: column;
+  justify-content: center;
+  align-items: center;
+  flex: 1;
+  text-align: center;
+  gap: 10px;
+  min-height: 132px;
+  overflow: auto;
+  padding: 16px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.structure-icon {
+  color: var(--color-text-muted);
+  width: 27px;
+  height: 27px;
+  flex-shrink: 0;
+}
+
+.structure-icon:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.structure-icon:disabled { opacity: .4; }
+.structure-icon.danger:hover { color: var(--color-error); }
+
+.structure-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.structure-actions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.structure-summary {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.structure-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.structure-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  user-select: text;
+  font-variant-numeric: tabular-nums;
+}
+
+.structure-grid > thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  height: 34px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--color-surface) 36%, var(--color-background));
+  border-bottom: 1px solid var(--color-border);
+}
+
+.structure-grid > thead th, .structure-grid > tbody > tr > td {
+  padding: 6px 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.structure-grid > tbody > tr > td { height: 39px; }
+.structure-grid > tbody > tr + tr > td { border-top: 1px solid var(--color-border-light); }
+.structure-grid > tbody > tr:hover { background: var(--color-surface-hover); }
+
+.structure-toggle {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  word-break: break-word;
+  border-radius: 4px;
+}
+
+.structure-toggle > svg { color: var(--color-text-muted); }
+button.structure-toggle:hover { color: var(--color-primary); }
+
+.structure-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  padding: 9px 12px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.structure-metrics {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 480px);
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.structure-metrics-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.structure-metrics-body:focus-visible { outline-offset: -3px; }
+
+.structure-metrics .dialog-footer {
+  background: color-mix(in srgb, var(--color-background) 60%, var(--color-surface));
+}
+
+.structure-metric-group {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.structure-metric-group > .eyebrow {
+  background: var(--color-background);
+  border-radius: 7px 7px 0 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.structure-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+
+.structure-metric + .structure-metric { border-top: 1px solid var(--color-border-light); }
+.structure-metric dt { color: var(--color-text-muted); }
+.structure-metric dd {
+  color: var(--color-text);
+  text-align: right;
+  font-weight: 500;
+  max-width: 66%;
+  white-space: pre-wrap;
+}
+
+@container structure (max-width: 660px) {
+  .structure-grid > thead th, .structure-grid > tbody > tr > td {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+}

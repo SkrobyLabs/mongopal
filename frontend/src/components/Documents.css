@@ -1,0 +1,281 @@
+/* One editor surface with namespace and state above it. */
+.document-workspace {
+  display: flex;
+  flex-direction: column;
+  container: document-workspace / inline-size;
+  height: 100%;
+  min-height: 0;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+.document-header, .document-toolbar, .document-status, .document-identity,
+.document-mode, .document-status > span, .document-history-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.document-header, .document-toolbar, .document-status {
+  flex: none;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.document-header {
+  min-height: 52px;
+  padding: 8px 16px;
+  gap: 12px;
+}
+.document-identity {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+  color: var(--color-text-muted);
+}
+.document-identity > span, .document-identity > h1,
+.document-diff-label span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  unicode-bidi: isolate;
+}
+.document-identity > span { max-width: 24%; }
+.document-identity > h1 {
+  min-width: 0;
+  flex-shrink: .45;
+  margin-left: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text);
+  font: 600 14px/20px var(--font-mono);
+}
+.document-identity > h1[data-insert=true] {
+  font: 600 16px/20px var(--font-ui);
+  letter-spacing: -.015em;
+}
+.document-mode, .document-unsaved {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.document-mode[data-readonly=true] { color: var(--color-warning); }
+.document-unsaved::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: var(--color-warning);
+}
+.document-header kbd {
+  margin-left: 5px;
+  font: 12px var(--font-ui);
+}
+.document-panel {
+  margin: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--panel-radius);
+}
+.document-toolbar { gap: 2px; padding: 7px 10px 7px 14px; }
+.document-toolbar > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-weight: 600;
+}
+.document-toolbar .btn { padding-inline: 8px; }
+.document-toolbar [aria-expanded=true] { background: var(--accent-soft); color: var(--color-primary); }
+.document-status {
+  justify-content: space-between;
+  min-height: 34px;
+  padding: 6px 14px;
+  font-size: 12px;
+  border-top: 1px solid var(--color-border-light);
+  border-bottom: 0;
+  color: var(--color-text-muted);
+}
+.document-status > span { gap: 5px; min-width: 0; }
+.document-status > span:last-child { flex: none; }
+.document-status [role=status] { overflow: hidden; user-select: text; }
+.document-message {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: auto;
+  align-items: center;
+  justify-content: safe center;
+  padding: 16px;
+  gap: 12px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.document-message h2 { font-size: 16px; font-weight: 600; color: var(--color-text); }
+.document-history-title { padding: 12px; border-bottom: 1px solid var(--color-border); font-weight: 600; }
+.document-history-entry {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  text-align: left;
+  outline-offset: -3px;
+}
+.document-history-entry + .document-history-entry { border-top: 1px solid var(--color-border-light); }
+.document-history-entry:hover { background: var(--color-surface-hover); }
+
+@container document-workspace (max-width: 820px) {
+  .document-header { gap: 8px; padding-inline: 12px; }
+  .document-header kbd, .document-identity > svg:first-child { display: none; }
+  .document-panel { margin: 10px; }
+  .document-toolbar .btn { padding-inline: 6px; }
+}
+@container document-workspace (max-width: 720px) {
+  .document-toolbar .document-optional { display: none; }
+  .document-identity {
+    display: grid;
+    gap: 0 4px;
+    grid-template-columns: minmax(0, auto) 13px minmax(0, 1fr);
+    font-size: 12px;
+  }
+  .document-identity > span { max-width: 100%; }
+  .document-identity > h1 {
+    grid-column: 1 / -1;
+    border: 0;
+    margin-left: 0;
+    padding-left: 0;
+    font-size: 13px;
+  }
+  .document-header .btn { padding-inline: 8px; }
+}
+@container document-workspace (max-width: 500px) {
+  .document-header { flex-wrap: wrap; }
+  .document-identity { flex-basis: 100%; }
+  .document-header .btn-primary { margin-left: auto; }
+  .document-toolbar { flex-wrap: wrap; }
+  .document-toolbar > strong span, .document-status > span:last-child { display: none; }
+}
+
+/* Dirty-close stays visible even when closing an inactive tab. */
+.document-close {
+  display: flex;
+  flex-direction: column;
+  width: min(504px, 100%);
+  max-height: 100%;
+}
+.document-close dl {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.document-close dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.document-close dl > div + div { border-top: 1px solid var(--color-border-light); }
+.document-close dt, .document-close p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+}
+.document-close dd {
+  text-align: right;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  user-select: text;
+}
+.document-close p {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  color: var(--color-warning);
+  background: var(--color-warning-dark);
+}
+.document-close .dialog-footer { padding-block: 16px; }
+.document-close .dialog-footer .btn { min-width: 80px; }
+.document-close .btn-ghost { color: var(--color-error); }
+
+/* The native split editor owns the line alignment and gutter marks. */
+.document-diff-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  padding: 40px 32px 28px;
+}
+.document-diff {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.document-diff .dialog-header { flex-wrap: wrap; gap: 10px; }
+.document-diff-context {
+  min-width: 0;
+  flex: 1;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  user-select: text;
+}
+.document-comparison {
+  --diff-label-height: 38px;
+  display: grid;
+  grid-template-rows: var(--diff-label-height) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+.document-diff-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+.document-diff-label strong { font-weight: 600; white-space: nowrap; }
+.document-diff-label span {
+  font: 12px var(--font-mono);
+  color: var(--color-text-secondary);
+  user-select: text;
+}
+.document-diff-label:first-child { border-right: 1px solid var(--color-border); }
+.document-diff-label:first-child svg { color: var(--color-error); }
+.document-diff-label:nth-child(2) svg { color: var(--color-success); }
+.document-diff-editor .monaco-editor :is(.insert-sign, .delete-sign) {
+  justify-content: center;
+  /* Monaco reduces inset sign opacity regardless of the active palette. */
+  opacity: 1 !important;
+  font-size: 14px !important;
+}
+.document-diff-editor .insert-sign { color: var(--color-success); }
+.document-diff-editor .delete-sign { color: var(--color-error); }
+.document-diff-editor { grid-column: 1 / -1; min-height: 0; }
+.document-comparison[data-stacked=true] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, var(--diff-label-height) minmax(0, 1fr));
+}
+.document-comparison[data-stacked=true] .document-diff-label:first-child { border-right: none; }
+.document-comparison[data-stacked=true] .document-diff-label:nth-child(2) {
+  grid-row: 3;
+  border-top: 1px solid var(--color-border);
+}
+/* With a double-width editor each pane fills the dialog. Moving its public
+   modified container below the second label preserves both models and scroll. */
+.document-comparison[data-stacked=true] .document-diff-target {
+  transform: translate(-100%, calc(100% + var(--diff-label-height)));
+}
+@media (max-width: 900px), (max-height: 650px) {
+  .document-diff-backdrop { padding: 32px 10px 10px; }
+  .document-diff .dialog-header { padding: 8px 12px; gap: 8px; }
+  .document-comparison { --diff-label-height: 32px; }
+}

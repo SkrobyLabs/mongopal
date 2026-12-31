@@ -337,7 +337,7 @@ func (s *Service) UpdateDocument(connID, dbName, collName, docID, jsonDoc string
 		"documentId": docID,
 	})
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}
@@ -415,7 +415,7 @@ func (s *Service) InsertDocument(connID, dbName, collName, jsonDoc string) (stri
 		"collection": collName,
 	})
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return "", err
 	}
@@ -474,7 +474,7 @@ func (s *Service) DeleteDocument(connID, dbName, collName, docID string) error {
 		"documentId": docID,
 	})
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return err
 	}

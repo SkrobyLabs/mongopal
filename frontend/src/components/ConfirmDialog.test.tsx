@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import ConfirmDialog, { ConfirmDialogProps } from './ConfirmDialog'
+import { deletionPolicy } from './DeleteConfirmation'
 
 describe('ConfirmDialog', () => {
   const defaultProps: ConfirmDialogProps = {
@@ -13,6 +14,41 @@ describe('ConfirmDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('honors the strictest target protections and clears confirmation on reopen', () => {
+    vi.useFakeTimers()
+    try {
+      const protection = deletionPolicy([
+        { destructiveDelay: 1, requireDeleteConfirmation: true },
+        { destructiveDelay: 3 },
+      ])
+      const props = { ...defaultProps, danger: true, protection }
+      const { rerender } = render(<ConfirmDialog {...props} />)
+      const ok = screen.getByRole('button', { name: 'Confirm' })
+      expect(screen.getByText('Cancel')).toHaveFocus()
+      const field = screen.getByRole('textbox', { name: /Type DELETE/ })
+      fireEvent.change(field, { target: { value: 'DELETE' } })
+      act(() => vi.advanceTimersByTime(2000))
+      expect(ok).toBeDisabled()
+      fireEvent.click(ok)
+      fireEvent.keyDown(window, { key: 'Enter' })
+      expect(defaultProps.onConfirm).not.toHaveBeenCalled()
+      fireEvent.change(field, { target: { value: 'delete' } })
+      act(() => vi.advanceTimersByTime(1000))
+      expect(ok).toBeDisabled()
+      fireEvent.change(field, { target: { value: 'DELETE' } })
+      expect(ok).toBeEnabled()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(defaultProps.onCancel).toHaveBeenCalledOnce()
+      expect(defaultProps.onConfirm).not.toHaveBeenCalled()
+      rerender(<ConfirmDialog {...props} open={false} />)
+      rerender(<ConfirmDialog {...props} />)
+      expect(screen.getByRole('textbox')).toHaveValue('')
+      expect(screen.getByRole('timer')).toHaveTextContent('3 s')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   describe('rendering', () => {

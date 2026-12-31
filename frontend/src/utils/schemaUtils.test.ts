@@ -517,8 +517,37 @@ describe('toJsonSchema', () => {
     }
     const result = toJsonSchema(schemaResult)
 
-    // Without fields, it defaults to string type
-    expect(result.properties.metadata).toEqual({ type: 'string' })
+    // An empty embedded document is still an object.
+    expect(result.properties.metadata).toEqual({ type: 'object' })
+  })
+
+  it('keeps arbitrary own field names in nested object and array branches', () => {
+    const fields = { ['__proto__']: { type: 'Boolean' }, constructor: { type: 'String' } }
+    const result = toJsonSchema({
+      collection: 'mixed',
+      fields: {
+        ...fields,
+        row: { type: 'Object | Null', fields },
+        items: { type: 'Array<Object> | Null', arrayType: { fields } },
+      },
+    })
+    for (const properties of [
+      result.properties, result.properties.row.oneOf?.[0].properties,
+      result.properties.items.oneOf?.[0].items?.properties,
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(properties, '__proto__')).toBe(true)
+      expect(properties?.['__proto__']).toEqual({ type: 'boolean' })
+      expect(properties?.['constructor']).toEqual({ type: 'string' })
+      expect(Object.getPrototypeOf(properties!)).toBe(Object.prototype)
+    }
+  })
+
+  it('allows overlapping JSON types in BSON unions', () => {
+    const { properties } = toJsonSchema({
+      collection: 'metrics',
+      fields: { total: { type: 'Double | Int32' } },
+    })
+    expect(properties.total).toEqual({ anyOf: [{ type: 'number' }, { type: 'integer' }] })
   })
 
   it('handles Array<String> type notation', () => {

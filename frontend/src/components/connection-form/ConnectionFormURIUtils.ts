@@ -122,7 +122,7 @@ export function generateURIFromForm(data: ConnectionFormData, options?: Generate
       params.append('mongopal.ssh.enabled', 'true');
       if (data.sshHost) params.append('mongopal.ssh.host', data.sshHost);
       if (data.sshPort !== 22) params.append('mongopal.ssh.port', data.sshPort.toString());
-      if (data.sshUser) params.append('mongopal.ssh.user', data.sshUser);
+      if (data.sshUser && includeCredentials) params.append('mongopal.ssh.user', data.sshUser);
       params.append('mongopal.ssh.authMethod', data.sshAuthMethod);
     }
 
@@ -184,7 +184,7 @@ export function parseURIIntoForm(uri: string): Partial<ConnectionFormData> {
     const withoutProtocol = uri.substring(protocol.length);
 
     // Split into parts: [credentials@]hosts[/database][?options]
-    const atIndex = withoutProtocol.indexOf('@');
+    const atIndex = withoutProtocol.split(/[/?#]/, 1)[0].lastIndexOf('@');
     let credentials = '';
     let remainder = withoutProtocol;
 
@@ -206,22 +206,15 @@ export function parseURIIntoForm(uri: string): Partial<ConnectionFormData> {
       }
     }
 
-    // Split remainder into hosts, database, and query
-    const slashIndex = remainder.indexOf('/');
-    let hostsStr = remainder;
-    let database = '';
-    let queryStr = '';
-
-    if (slashIndex !== -1) {
-      hostsStr = remainder.substring(0, slashIndex);
-      const afterSlash = remainder.substring(slashIndex + 1);
-      const questionIndex = afterSlash.indexOf('?');
-      if (questionIndex !== -1) {
-        database = afterSlash.substring(0, questionIndex);
-        queryStr = afterSlash.substring(questionIndex + 1);
-      } else {
-        database = afterSlash;
-      }
+    // Options can follow the host directly, and option values can include @.
+    const questionIndex = remainder.indexOf('?');
+    const address = questionIndex < 0 ? remainder : remainder.slice(0, questionIndex);
+    const queryStr = questionIndex < 0 ? '' : remainder.slice(questionIndex + 1);
+    const slashIndex = address.indexOf('/');
+    const hostsStr = slashIndex < 0 ? address : address.slice(0, slashIndex);
+    const database = slashIndex < 0 ? '' : address.slice(slashIndex + 1);
+    if (!hostsStr || /[\s@#]/.test(hostsStr) || /[/@#]/.test(database)) {
+      throw new Error('Invalid MongoDB host or database');
     }
 
     // Parse query parameters
@@ -234,20 +227,11 @@ export function parseURIIntoForm(uri: string): Partial<ConnectionFormData> {
       (hostsStr.includes(',')) ? 'sharded' : 'standalone';
 
     const hosts = hostsStr.split(',').map(hostPort => {
-      const bracketMatch = hostPort.match(/^\[([^\]]+)\]:?(\d+)?$/);
-      if (bracketMatch) {
-        // IPv6
-        return {
-          host: bracketMatch[1],
-          port: bracketMatch[2] ? parseInt(bracketMatch[2], 10) : 27017,
-        };
-      } else {
-        const parts = hostPort.split(':');
-        return {
-          host: parts[0],
-          port: parts[1] ? parseInt(parts[1], 10) : 27017,
-        };
-      }
+      const match = /^(?:\[([a-f\d:.]+)\]|([^:]+))(?::(\d{1,5}))?$/i.exec(hostPort);
+      if (!match) throw new Error('Invalid MongoDB host');
+      const port = match[3] ? Number(match[3]) : 27017;
+      if (port < 1 || port > 65535) throw new Error('Invalid MongoDB port');
+      return { host: match[1] || match[2], port };
     });
 
     // Parse auth mechanism — map MongoDB driver values back to frontend values
@@ -450,7 +434,8 @@ export function parseMultiURIText(text: string): Array<{
   return entries.map(({ uri, comment }) => {
     const { formData, connectionName: vendorName } = parseURIWithName(uri);
     // Prefer 3T connection name, then comment, then undefined
-    const connectionName = vendorName || comment || undefined;
+    const candidate = vendorName || comment;
+    const connectionName = candidate && !/mongodb(?:\+srv)?:\/\//i.test(candidate) ? candidate : undefined;
     return { uri, parsed: formData, connectionName };
   });
 }

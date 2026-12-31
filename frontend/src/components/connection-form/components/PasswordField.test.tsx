@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PasswordField } from './PasswordField';
+import type { WailsAppBindings } from '../../../types/wails';
 
 describe('PasswordField', () => {
   beforeEach(() => {
@@ -10,7 +11,7 @@ describe('PasswordField', () => {
         App: {
           IsAuthenticatedForPasswordReveal: vi.fn().mockResolvedValue(false),
           AuthenticateForPasswordReveal: vi.fn().mockResolvedValue(undefined),
-        } as any,
+        } as unknown as WailsAppBindings,
       },
     };
   });

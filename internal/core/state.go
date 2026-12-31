@@ -3,6 +3,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -105,8 +106,27 @@ func (s *AppState) FinishConnecting(connID string, attempt *ConnectionAttempt) {
 
 // GetClient returns the MongoDB client for a connection, or error if not connected.
 func (s *AppState) GetClient(connID string) (*mongo.Client, error) {
+	return s.client(connID, false)
+}
+
+// GetWriteClient checks the current saved policy under the same lock as the
+// client lookup. A connection can become read-only while a dialog is open.
+func (s *AppState) GetWriteClient(connID string) (*mongo.Client, error) {
+	return s.client(connID, true)
+}
+
+var ErrReadOnly = errors.New("cannot write to a read-only connection")
+
+func (s *AppState) client(connID string, write bool) (*mongo.Client, error) {
 	s.Mu.RLock()
 	defer s.Mu.RUnlock()
+	if write {
+		for _, conn := range s.SavedConnections {
+			if conn.ID == connID && conn.ReadOnly {
+				return nil, ErrReadOnly
+			}
+		}
+	}
 	client, ok := s.Clients[connID]
 	if !ok {
 		return nil, &NotConnectedError{ConnID: connID}
@@ -199,66 +219,72 @@ func ContextWithConnectTimeout() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), DefaultConnectTimeout)
 }
 
-// SetExportCancel safely sets an export cancel function by ID.
-func (s *AppState) SetExportCancel(exportID string, cancel context.CancelFunc) {
+// StartExport registers a job without changing the pause state of its peers.
+func (s *AppState) StartExport(exportID string) context.Context {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
+	if len(s.ExportCancels) == 0 {
+		s.ExportPause.Resume()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	s.ExportCancels[exportID] = cancel
+	return ctx
 }
 
-// ClearExportCancel safely removes an export cancel function by ID (does NOT call it).
-func (s *AppState) ClearExportCancel(exportID string) {
+func (s *AppState) FinishExport(exportID string) {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
-	delete(s.ExportCancels, exportID)
+	if cancel := s.ExportCancels[exportID]; cancel != nil {
+		cancel()
+		delete(s.ExportCancels, exportID)
+	}
+	if len(s.ExportCancels) == 0 {
+		s.ExportPause.Resume()
+	}
 }
 
 // CancelExport cancels an export by ID, or all exports if ID is empty.
+// Jobs stay registered until each worker has finished cleaning up.
 func (s *AppState) CancelExport(exportID string) {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
-	if exportID == "" {
-		// Cancel all exports
-		for id, cancel := range s.ExportCancels {
-			if cancel != nil {
-				cancel()
-			}
-			delete(s.ExportCancels, id)
-		}
-	} else if cancel, ok := s.ExportCancels[exportID]; ok {
-		if cancel != nil {
+	for id, cancel := range s.ExportCancels {
+		if exportID == "" || id == exportID {
 			cancel()
 		}
-		delete(s.ExportCancels, exportID)
 	}
-	// Wake any goroutines blocked in WaitIfExportPaused so they see the cancelled context
-	s.ExportPause.Broadcast()
 }
 
-// SetImportCancel safely sets the import cancel function.
-func (s *AppState) SetImportCancel(cancel context.CancelFunc) {
+// StartImport reserves the single native import slot. A second request must
+// never replace the cancellation handle for an import still writing data.
+func (s *AppState) StartImport() (context.Context, error) {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
+	if s.ImportCancel != nil {
+		return nil, errors.New("another import is still running")
+	}
+	s.ImportPause.Resume()
+	ctx, cancel := context.WithCancel(context.Background())
 	s.ImportCancel = cancel
+	return ctx, nil
 }
 
-// ClearImportCancel safely clears the import cancel function and calls it.
-func (s *AppState) ClearImportCancel() {
+func (s *AppState) FinishImport() {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
 	if s.ImportCancel != nil {
 		s.ImportCancel()
 		s.ImportCancel = nil
 	}
-	// Wake any goroutines blocked in WaitIfImportPaused so they see the cancelled context
-	s.ImportPause.Broadcast()
+	s.ImportPause.Resume()
 }
 
-// GetImportCancel safely gets the import cancel function.
-func (s *AppState) GetImportCancel() context.CancelFunc {
+func (s *AppState) CancelImport() {
 	s.CancelMu.Lock()
 	defer s.CancelMu.Unlock()
-	return s.ImportCancel
+	if s.ImportCancel != nil {
+		s.ImportCancel()
+	}
 }
 
 // EmitEvent safely emits an event through the emitter.
@@ -285,7 +311,7 @@ func (s *AppState) WaitIfExportPaused(ctx context.Context) bool {
 }
 
 // ResetExportPause resets the export pause state (called when export completes or is cancelled).
-func (s *AppState) ResetExportPause() { s.ExportPause.Reset() }
+func (s *AppState) ResetExportPause() { s.ExportPause.Resume() }
 
 // PauseImport pauses ongoing import operations.
 func (s *AppState) PauseImport() { s.ImportPause.Pause() }
@@ -303,4 +329,4 @@ func (s *AppState) WaitIfImportPaused(ctx context.Context) bool {
 }
 
 // ResetImportPause resets the import pause state (called when import completes or is cancelled).
-func (s *AppState) ResetImportPause() { s.ImportPause.Reset() }
+func (s *AppState) ResetImportPause() { s.ImportPause.Resume() }

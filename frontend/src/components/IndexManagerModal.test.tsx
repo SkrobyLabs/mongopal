@@ -36,10 +36,10 @@ describe('IndexManagerModal', () => {
     onClose: vi.fn(),
   }
 
-  it('displays modal header with collection name', () => {
+  it('displays modal header with collection name', async () => {
     renderWithProvider(<IndexManagerModal {...defaultProps} />)
 
-    expect(screen.getByText('Index Manager')).toBeInTheDocument()
+    expect(await screen.findByText('Index Manager')).toBeInTheDocument()
     expect(screen.getByText('testdb.testcoll')).toBeInTheDocument()
   })
 

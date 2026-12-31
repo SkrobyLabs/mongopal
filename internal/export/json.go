@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -65,18 +64,15 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 
 	// Create cancellable context
 	exportID := fmt.Sprintf("json-%s-%s-%d", dbName, collName, time.Now().UnixNano())
-	exportCtx, exportCancel := context.WithCancel(context.Background())
-	s.state.SetExportCancel(exportID, exportCancel)
-	s.state.ResetExportPause()
-	defer s.state.ClearExportCancel(exportID)
-	defer s.state.ResetExportPause()
+	exportCtx := s.state.StartExport(exportID)
+	defer s.state.FinishExport(exportID)
 
 	// Create file
-	file, err := os.Create(filePath)
+	file, err := stageExport(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
-	defer file.Close()
+	defer file.discard()
 
 	// Parse filter
 	var filter bson.M
@@ -122,7 +118,6 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 	defer cursor.Close(ctx)
 
 	writer := bufio.NewWriter(file)
-	defer writer.Flush()
 
 	indent := ""
 	if opts.Pretty {
@@ -139,13 +134,11 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 		// Check for pause/cancellation
 		if docCount%100 == 0 {
 			if !s.state.WaitIfExportPaused(exportCtx) {
-				os.Remove(filePath)
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			}
 			select {
 			case <-exportCtx.Done():
-				os.Remove(filePath)
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			default:
@@ -213,8 +206,14 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 		docCount++
 	}
 
+	if err := cursor.Err(); err != nil {
+		return fmt.Errorf("read documents: %w", err)
+	}
 	if opts.Array {
 		writer.WriteString("\n]\n")
+	}
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("write JSON: %w", err)
 	}
 
 	if skipCount > 0 {
@@ -222,6 +221,10 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 			"exportId": exportID,
 			"message":  fmt.Sprintf("%d documents skipped due to decode errors", skipCount),
 		})
+	}
+
+	if err := s.publish(exportCtx, exportID, file); err != nil {
+		return err
 	}
 
 	// Emit 100% progress

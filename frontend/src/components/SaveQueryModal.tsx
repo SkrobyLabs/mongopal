@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, FormEvent, KeyboardEvent, ChangeEvent } from 'react'
+import { useState, useEffect, FormEvent, KeyboardEvent, ChangeEvent } from 'react'
+import { Bookmark, Layers, X } from 'lucide-react'
 import { useNotification } from './NotificationContext'
 import { SavedQuery, SavedQueryInput } from '../types/wails.d'
 
@@ -59,7 +60,6 @@ export default function SaveQueryModal({
   const [name, setName] = useState<string>('')
   const [description, setDescription] = useState<string>('')
   const [saving, setSaving] = useState<boolean>(false)
-  const nameInputRef = useRef<HTMLInputElement>(null)
 
   // Reset form when modal opens
   useEffect(() => {
@@ -71,8 +71,6 @@ export default function SaveQueryModal({
         setName('')
         setDescription('')
       }
-      // Focus name input after modal renders
-      setTimeout(() => nameInputRef.current?.focus(), 100)
     }
   }, [isOpen, existingQuery])
 
@@ -115,6 +113,7 @@ export default function SaveQueryModal({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     if (e.key === 'Escape' && !saving) {
+      e.stopPropagation()
       onClose()
     }
   }
@@ -129,90 +128,71 @@ export default function SaveQueryModal({
 
   if (!isOpen) return null
 
+  const mode = existingQuery?.queryMode ?? queryMode
+  const title = existingQuery ? 'Edit Saved Query' : 'Save Query'
   return (
-    <div
-      className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4"
-      onKeyDown={handleKeyDown}
-    >
-      <div className="bg-surface text-text border border-border rounded-lg shadow-xl w-full max-w-md">
-        <div className="px-4 py-3 border-b border-border">
-          <h3 className="text-lg font-medium text-text">
-            {existingQuery ? 'Edit Saved Query' : 'Save Query'}
-          </h3>
-          <p className="text-sm text-text-muted mt-0.5">
-            {database} &gt; {collection}
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <div className="p-4 space-y-4">
-            {/* Name input */}
-            <div>
-              <label htmlFor="query-name" className="block text-sm font-medium text-text-secondary mb-1">
-                Name <span className="text-error">*</span>
-              </label>
-              <input
-                ref={nameInputRef}
-                id="query-name"
-                type="text"
-                className="input w-full"
-                placeholder="e.g., Active Users"
-                value={name}
-                onChange={handleNameChange}
-                disabled={saving}
-                maxLength={100}
-                autoComplete="off"
-              />
-            </div>
-
-            {/* Description input */}
-            <div>
-              <label htmlFor="query-description" className="block text-sm font-medium text-text-secondary mb-1">
-                Description <span className="text-text-dim">(optional)</span>
-              </label>
-              <textarea
-                id="query-description"
-                className="input w-full resize-none"
-                placeholder="e.g., Users who logged in last 7 days"
-                value={description}
-                onChange={handleDescriptionChange}
-                disabled={saving}
-                rows={2}
-                maxLength={500}
-                autoComplete="off"
-              />
-            </div>
-
-            {/* Query preview */}
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
-                Query
-              </label>
-              <pre className="bg-background border border-border rounded p-2 text-xs text-text-muted font-mono overflow-auto max-h-24">
-                {query}
-              </pre>
-            </div>
-          </div>
-
-          <div className="px-4 py-3 border-t border-border flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={onClose}
+    <div className="dialog-backdrop fixed inset-0 z-[60] flex items-center justify-center p-5" onKeyDown={handleKeyDown}>
+      <form role="dialog" aria-modal="true" aria-label={title} onSubmit={handleSubmit}
+        className="dialog-panel w-full max-w-[540px] max-h-full flex flex-col">
+        <header className="dialog-header">
+          <span className="dialog-mark"><Bookmark size={16} /></span>
+          <h3 className="dialog-title">{title}</h3>
+          <button type="button" className="icon-btn ml-auto" title="Close" aria-label="Close" onClick={onClose} disabled={saving}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="overflow-auto p-5 space-y-4">
+          <div>
+            <label htmlFor="query-name" className="block font-medium mb-1.5">
+              Name <span className="text-error">*</span>
+            </label>
+            <input
+              data-dialog-initial
+              id="query-name"
+              type="text"
+              className="input"
+              placeholder="e.g., Active Users"
+              value={name}
+              onChange={handleNameChange}
               disabled={saving}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={saving || !name.trim()}
-            >
-              {saving ? 'Saving...' : existingQuery ? 'Update' : 'Save'}
-            </button>
+              required
+              maxLength={100}
+              autoComplete="off"
+            />
           </div>
-        </form>
-      </div>
+          <div>
+            <label htmlFor="query-description" className="block font-medium mb-1.5">
+              Description <span className="text-text-muted font-normal">(optional)</span>
+            </label>
+            <textarea
+              id="query-description"
+              className="input block resize-y"
+              placeholder="e.g., Users who logged in last 7 days"
+              value={description}
+              onChange={handleDescriptionChange}
+              disabled={saving}
+              rows={2}
+              maxLength={500}
+              autoComplete="off"
+            />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <Layers size={15} className="text-text-muted shrink-0" />
+              <span className="font-medium break-all select-text">{database} &gt; {collection}</span>
+              <span className="ml-auto text-text-muted text-xs">{mode === 'sql' ? 'SQL' : 'MongoDB'}</span>
+            </div>
+            <pre className="query-code max-h-28" aria-label="Query preview">{query}</pre>
+          </div>
+        </div>
+        <footer className="dialog-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving || !name.trim()}>
+            <Bookmark size={15} />
+            {saving ? 'Saving...' : existingQuery ? 'Update' : 'Save'}
+          </button>
+        </footer>
+      </form>
     </div>
   )
 }

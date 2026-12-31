@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/mongo"
+
+	"github.com/peternagy/mongopal/internal/types"
 )
 
 func TestConnectionAttemptDetachAndStaleFinishAreSafe(t *testing.T) {
@@ -248,5 +250,83 @@ func TestResetImportPause(t *testing.T) {
 	state.ResetImportPause()
 	if state.IsImportPaused() {
 		t.Error("Import should not be paused after reset")
+	}
+}
+
+func TestFinishingAnExportPreservesOtherPausedJobs(t *testing.T) {
+	state := NewAppState()
+	state.StartExport("first")
+	state.PauseExport()
+	ctx := state.StartExport("second")
+	if !state.IsExportPaused() {
+		t.Fatal("starting a second export resumed a paused group")
+	}
+	state.FinishExport("first")
+	if !state.IsExportPaused() {
+		t.Fatal("finishing a sibling export resumed a paused job")
+	}
+	done := make(chan bool, 1)
+	go func() { done <- state.WaitIfExportPaused(ctx) }()
+	state.CancelExport("second")
+	select {
+	case active := <-done:
+		if active {
+			t.Fatal("cancelled export still running")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("paused export did not wake on cancellation")
+	}
+	state.FinishExport("second")
+	if state.IsExportPaused() {
+		t.Fatal("last export left the next batch paused")
+	}
+}
+
+func TestImportCancellationWhilePaused(t *testing.T) {
+	state := NewAppState()
+	ctx, err := state.StartImport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.PauseImport()
+	if _, err := state.StartImport(); err == nil {
+		t.Fatal("second import overwrote the active cancellation handle")
+	}
+	done := make(chan bool, 1)
+	go func() { done <- state.WaitIfImportPaused(ctx) }()
+	state.CancelImport()
+	select {
+	case active := <-done:
+		if active {
+			t.Fatal("cancelled import still running")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("import needed a manual resume after cancellation")
+	}
+	state.FinishImport()
+	ctx, err = state.StartImport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.FinishImport()
+	if state.IsImportPaused() || ctx.Err() != nil {
+		t.Fatal("next import inherited the previous pause or cancellation")
+	}
+}
+
+func TestWriteClientChecksCurrentConnectionPolicy(t *testing.T) {
+	state := NewAppState()
+	state.SavedConnections = []types.SavedConnection{{ID: "active", ReadOnly: true}}
+	client := &mongo.Client{}
+	state.Clients["active"] = client
+	if got, err := state.GetClient("active"); err != nil || got != client {
+		t.Fatalf("read returned %v, %v", got, err)
+	}
+	if got, err := state.GetWriteClient("active"); err != ErrReadOnly || got != nil {
+		t.Fatalf("expected read-only failure, got %v, %v", got, err)
+	}
+	state.SavedConnections[0].ReadOnly = false
+	if got, err := state.GetWriteClient("active"); err != nil || got != client {
+		t.Fatalf("write returned %v, %v", got, err)
 	}
 }

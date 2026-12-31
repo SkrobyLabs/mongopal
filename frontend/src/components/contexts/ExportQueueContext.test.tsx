@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import { ExportQueueProvider, useExportQueue, ExportQueueContextValue } from './ExportQueueContext'
@@ -624,5 +625,135 @@ describe('ExportQueueContext', () => {
 
       expect(window.go!.main!.App!.CancelExport).toHaveBeenCalled()
     })
+  })
+})
+
+describe('Native queue lifecycle', () => {
+  let queue: ExportQueueContextValue
+  const json = vi.fn()
+  const csv = vi.fn()
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    Object.assign(window.go!.main!.App!, { ExportCollectionAsJSON: json, ExportCollectionAsCSV: csv })
+    render(
+      <StrictMode>
+        <NotificationProvider>
+          <ExportQueueProvider>
+            <TestConsumer onMount={value => { queue = value }} />
+          </ExportQueueProvider>
+        </NotificationProvider>
+      </StrictMode>
+    )
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  const advance = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(60) }) }
+  const native = { database: 'shop', collection: 'orders', current: 5000, total: 10000, processedDocs: 82 }
+
+  it('reserves a destination immediately across connections until the export finishes', async () => {
+    const second = () => queue.queueJSONExport('c2', 'other', 'items', { filePath: '/tmp/orders.json' })
+    act(() => {
+      queue.queueJSONExport('c1', 'shop', 'orders', { filePath: '/tmp/orders' })
+      expect(second).toThrow(/another export/i)
+    })
+    expect(queue.queuedCount).toBe(1)
+    await advance()
+    expect(second).toThrow(/another export/i)
+    expect(json).toHaveBeenCalledOnce()
+    act(() => {
+      eventHandlers['export:complete']({ ...native, exportId: 'json-shop-orders-123' })
+      second()
+    })
+    await advance()
+    expect(json).toHaveBeenCalledTimes(2)
+    expect(queue.completedExports).toHaveLength(1)
+  })
+
+  it('checks the final ZIP name and releases it on cancellation', () => {
+    const second = () => queue.trackZipExport('c2', 'other', null, 'Backup', undefined, true, '/tmp/backup.zip')
+    act(() => {
+      const id = queue.trackZipExport('c1', 'shop', null, 'Backup', undefined, true, '/tmp/backup')
+      expect(second).toThrow(/another export/i)
+      queue.completeTrackedExport(id, undefined, 'cancelled')
+      second()
+    })
+    expect(queue.exports.map(entry => entry.connectionId)).toEqual(['c2'])
+  })
+
+  it('dispatches file jobs once and routes warnings to their native ID while an archive is running', async () => {
+    act(() => {
+      queue.trackZipExport('c1', 'shop', ['orders'])
+      queue.queueCSVExport('c1', 'shop', 'orders', { filePath: '/tmp/report.csv' })
+      queue.queueJSONExport('c1', 'shop', 'orders', { filePath: '/tmp/report.json' })
+    })
+    await advance()
+    await advance()
+    expect(csv).toHaveBeenCalledOnce()
+    expect(json).toHaveBeenCalledOnce()
+    act(() => {
+      eventHandlers['export:progress']({ ...native, exportId: 'json-shop-orders-123' })
+      eventHandlers['export:warning']({ exportId: 'json-shop-orders-123', message: 'Skipped 2 documents' })
+      eventHandlers['export:progress']({ ...native, exportId: 'csv-shop-orders-345', current: 2500, processedDocs: 41 })
+    })
+    expect(queue.exports.map(entry => [entry.progress, entry.current])).toEqual([[0, 0], [25, 41], [50, 82]])
+    act(() => eventHandlers['export:complete']({ ...native, exportId: 'json-shop-orders-123' }))
+    expect(queue.completedExports[0]).toMatchObject({
+      outcome: 'partial', warnings: ['Skipped 2 documents'], filePath: '/tmp/report.json', processedDocs: 82,
+    })
+    expect(queue.exports.map(entry => entry.type)).toEqual(['zip', 'csv'])
+  })
+
+  it('associates the first event before dispatching a second job with the same namespace on a different connection', async () => {
+    act(() => {
+      queue.queueJSONExport('c1', 'shop', 'orders', { filePath: '/tmp/1.json' })
+      queue.queueJSONExport('c2', 'shop', 'orders', { filePath: '/tmp/2.json' })
+    })
+    await advance()
+    expect(json).toHaveBeenCalledOnce()
+    act(() => eventHandlers['export:progress']({ ...native, exportId: 'json-shop-orders-123' }))
+    await advance()
+    expect(json).toHaveBeenCalledTimes(2)
+    act(() => {
+      eventHandlers['export:progress']({ ...native, exportId: 'json-shop-orders-345' })
+      eventHandlers['export:complete']({ ...native, exportId: 'json-shop-orders-345' })
+    })
+    expect(queue.completedExports[0].filePath).toBe('/tmp/2.json')
+    expect(queue.exports[0].filePath).toBe('/tmp/1.json')
+  })
+
+  it('applies pause globally only where supported and keeps queued work pending until resume', async () => {
+    act(() => {
+      queue.trackZipExport('c1', 'shop', null)
+      queue.trackZipExport('c2', 'shop', null)
+      queue.trackZipExport('c3', 'shop', null, 'Dump', undefined, false)
+      queue.trackImport('c1', 'shop', null, 'Restore', undefined, false)
+      queue.queueJSONExport('c1', 'shop', 'orders')
+      eventHandlers['export:paused'](null)
+      eventHandlers['import:paused'](null)
+    })
+    await advance()
+    expect(json).not.toHaveBeenCalled()
+    expect(queue.exports.map(entry => entry.paused)).toEqual([true, true, false, false])
+    expect(queue.imports[0].paused).toBe(false)
+    act(() => eventHandlers['export:resumed'](null))
+    await advance()
+    expect(json).toHaveBeenCalledOnce()
+    expect(queue.exports.every(entry => !entry.paused)).toBe(true)
+  })
+
+  it('keeps cancelled and failed jobs distinct and never starts removed work', async () => {
+    json.mockRejectedValueOnce(new Error('Disk full'))
+    act(() => {
+      queue.queueCSVExport('c1', 'shop', 'users')
+      queue.queueJSONExport('c1', 'shop', 'orders')
+    })
+    act(() => queue.cancelExport(queue.exports[0].id))
+    await advance()
+    expect(csv).not.toHaveBeenCalled()
+    expect(queue.completedExports.map(job => job.outcome)).toEqual(['failed', 'cancelled'])
+    expect(queue.completedExports[0].error).toBe('Disk full')
+    expect(queue.activeCount).toBe(0)
   })
 })

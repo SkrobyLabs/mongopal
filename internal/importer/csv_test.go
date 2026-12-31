@@ -98,7 +98,7 @@ func TestInferType_DateValues(t *testing.T) {
 
 func TestUnflattenDocument(t *testing.T) {
 	tests := []struct {
-		name string
+		name  string
 		input map[string]interface{}
 		want  bson.M
 	}{
@@ -260,6 +260,20 @@ func TestPreviewCSVFile(t *testing.T) {
 	state := core.NewAppState()
 	state.DisableEvents = true
 	svc := &Service{state: state}
+
+	t.Run("malformed rows are counted and omitted from the sample", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "invalid.csv")
+		if err := os.WriteFile(path, []byte("name\nAlice\nBob\n\"unfinished\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		preview, err := svc.PreviewCSVFile(types.CSVImportPreviewOptions{FilePath: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.TotalRows != 3 || len(preview.SampleRows) != 2 {
+			t.Fatalf("unexpected preview: %+v", preview)
+		}
+	})
 
 	t.Run("normal CSV with headers and data", func(t *testing.T) {
 		content := "name,age,city\nAlice,30,NYC\nBob,25,LA\nCharlie,35,Chicago\n"

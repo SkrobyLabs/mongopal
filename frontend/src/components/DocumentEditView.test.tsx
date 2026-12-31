@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import DocumentEditView, { computeDiffSummary } from './DocumentEditView'
 import { NotificationProvider } from './NotificationContext'
@@ -45,6 +45,7 @@ interface MockGoApp {
 
 interface MockEditorProps {
   value: string
+  options: { readOnly?: boolean; wordWrap?: string; lineNumbers?: string; fontFamily?: string }
   onChange?: (value: string) => void
   onMount?: (editor: MockEditor, monaco: MockMonaco) => void
 }
@@ -53,43 +54,58 @@ interface MockEditorProps {
 // Mocks
 // =============================================================================
 
-// Mock Monaco Editor - use a ref to track the current value
+vi.mock('../monacoConfig', () => ({ regenerateMonacoThemes: vi.fn() }))
+vi.mock('./contexts/ThemeContext', async () => {
+  const actual = await vi.importActual<typeof import('./contexts/ThemeContext')>('./contexts/ThemeContext')
+  return { ...actual, useTheme: () => ({ monoFontId: 'menlo' }) }
+})
+
+const connection = {
+  activeConnections: ['test-conn'],
+  connectingIds: new Set<string>(),
+  connect: vi.fn(),
+  getConnectionById: vi.fn(() => ({ id: 'test-conn', name: 'Test connection', readOnly: false })),
+}
+
+// A Monaco command is added only once, even when text or permissions change.
 let mockEditorValue = ''
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ value, onChange, onMount }: MockEditorProps) => {
-    // Update the tracked value on mount and when value changes
-    mockEditorValue = value
-    // Simulate editor mount
-    if (onMount) {
-      const mockEditor: MockEditor = {
-        getValue: () => mockEditorValue, // Return current tracked value
-        setValue: (v: string) => { mockEditorValue = v },
-        getAction: () => ({ run: vi.fn() }),
-        addCommand: vi.fn(),
-        updateOptions: vi.fn(),
-      }
-      const mockMonaco: MockMonaco = {
-        editor: {
-          defineTheme: vi.fn(),
-          setTheme: vi.fn(),
-        },
-        KeyMod: { CtrlCmd: 1 },
-        KeyCode: { KeyS: 1, Enter: 2 },
-      }
-      setTimeout(() => onMount(mockEditor, mockMonaco), 0)
-    }
-    return (
-      <textarea
-        data-testid="mock-editor"
-        value={value}
-        onChange={(e) => {
-          mockEditorValue = e.target.value // Track changes
-          onChange?.(e.target.value)
-        }}
-      />
-    )
-  },
-}))
+let mockEditorOptions: MockEditorProps['options']
+const commands = new Map<number, () => void>()
+const runFind = vi.fn()
+vi.mock('@monaco-editor/react', async () => {
+  const { useEffect, useRef } = await import('react')
+  return {
+    default: function MockEditor({ value, onChange, onMount, options }: MockEditorProps) {
+      mockEditorValue = value
+      mockEditorOptions = options
+      const mount = useRef(onMount)
+      useEffect(() => {
+        mount.current?.({
+          getValue: () => mockEditorValue,
+          setValue: (v: string) => { mockEditorValue = v },
+          getAction: () => ({ run: runFind }),
+          addCommand: vi.fn((binding, callback) => commands.set(binding, callback)),
+          updateOptions: vi.fn(),
+        }, {
+          editor: { defineTheme: vi.fn(), setTheme: vi.fn() },
+          KeyMod: { CtrlCmd: 4 },
+          KeyCode: { KeyS: 1, Enter: 2 },
+        })
+      }, [])
+      return (
+        <textarea
+          data-testid="mock-editor"
+          value={value}
+          readOnly={options.readOnly}
+          onChange={(e) => {
+            mockEditorValue = e.target.value
+            onChange?.(e.target.value)
+          }}
+        />
+      )
+    },
+  }
+})
 
 vi.mock('./MonacoDiffEditor', () => ({
   default: ({ original, modified }: { original: string; modified: string }) => (
@@ -114,6 +130,10 @@ beforeEach(() => {
   mockGo.GetDocument.mockResolvedValue(JSON.stringify({ _id: 'doc123', name: 'Test User', age: 25 }))
   mockGo.UpdateDocument.mockResolvedValue(undefined)
   mockGo.InsertDocument.mockResolvedValue('new-doc-id')
+  connection.activeConnections = ['test-conn']
+  connection.connectingIds.clear()
+  connection.getConnectionById.mockReturnValue({ id: 'test-conn', name: 'Test connection', readOnly: false })
+  commands.clear()
   localStorage.clear()
   sessionStorage.clear()
   mockEditorValue = '' // Reset mock editor value
@@ -154,11 +174,7 @@ vi.mock('./contexts/ConnectionContext', async () => {
   const actual = await vi.importActual('./contexts/ConnectionContext')
   return {
     ...actual,
-    useConnection: () => ({
-      activeConnections: ['test-conn'],
-      connectingIds: new Set<string>(),
-      connect: vi.fn(),
-    }),
+    useConnection: () => connection,
   }
 })
 
@@ -259,6 +275,37 @@ describe('DocumentEditView', () => {
   })
 
   describe('toolbar buttons', () => {
+    it.each(['edit', 'view'] as const)('opens compact Extended JSON with auto-format off in %s mode', mode => {
+      localStorage.setItem('mongopal-settings', JSON.stringify({ autoFormat: false }))
+      const doc = { _id: 'doc123', age: { $numberInt: '4' } }
+      render(<AllProviders><DocumentEditView {...defaultProps} document={doc} mode={mode} /></AllProviders>)
+      expect(screen.getByTestId('mock-editor')).toHaveValue(JSON.stringify(doc))
+      expect(mockEditorOptions.fontFamily).toContain('Menlo')
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }))
+      expect(screen.getByTestId('mock-editor')).toHaveValue('{\n  "_id": "doc123",\n  "age": NumberInt(4)\n}')
+      if (mode === 'view') expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+    })
+
+    it('updates display options without replacing a live buffer or changing the save target', () => {
+      render(<AllProviders><DocumentEditView {...defaultProps} /></AllProviders>)
+      const draft = '{"_id":"doc123","notes":"unformatted"}'
+      fireEvent.change(screen.getByTestId('mock-editor'), { target: { value: draft } })
+      localStorage.setItem('mongopal-settings', JSON.stringify({ wordWrap: false, showLineNumbers: false, autoFormat: false }))
+      fireEvent(window, new Event('mongopal-settings-changed'))
+
+      expect(mockEditorOptions).toMatchObject({ wordWrap: 'off', lineNumbers: 'off' })
+      expect(screen.getByTestId('mock-editor')).toHaveValue(draft)
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+    })
+
+    it('shows an out-of-range BSON date without changing its value', () => {
+      const stamp = { $date: { $numberLong: '9223372036854775807' } }
+      const doc = { ...defaultProps.document, stamp }
+      render(<AllProviders><DocumentEditView {...defaultProps} document={doc} /></AllProviders>)
+      expect(screen.getByTestId('mock-editor')).toHaveValue(JSON.stringify(doc, null, 2))
+    })
+
     it('renders Find button', () => {
       render(
         <AllProviders>
@@ -266,7 +313,8 @@ describe('DocumentEditView', () => {
         </AllProviders>
       )
 
-      expect(screen.getByTitle('Find (Cmd+F)')).toBeInTheDocument()
+      fireEvent.click(screen.getByTitle(/Find \((Cmd|Ctrl)\+F\)/))
+      expect(runFind).toHaveBeenCalledOnce()
     })
 
     it('renders Copy button', () => {
@@ -328,8 +376,8 @@ describe('DocumentEditView', () => {
   })
 
   describe('save functionality', () => {
-    const renderEditor = (props = {}): void => {
-      render(
+    const renderEditor = (props = {}) => {
+      return render(
         <AllProviders>
           <DocumentEditView {...defaultProps} {...props} />
         </AllProviders>
@@ -392,6 +440,133 @@ describe('DocumentEditView', () => {
       )
 
       expect(screen.getByText('Read-only')).toBeInTheDocument()
+    })
+
+    it('shows syntax and generated ID feedback for the current draft', async () => {
+      renderEditor({ mode: 'insert', document: null, documentId: null })
+      expect(screen.getByText('MongoDB will assign _id')).toBeInTheDocument()
+      await changeEditor('{_id: 0, count: NumberLong("9223372036854775807")}')
+      expect(screen.getByText('Valid syntax')).toBeInTheDocument()
+      expect(screen.queryByText('MongoDB will assign _id')).not.toBeInTheDocument()
+      await changeEditor('[{"name":"not a document"}]')
+      expect(screen.getByText(/Invalid JSON.*Expected a document object/)).toBeInTheDocument()
+      await act(async () => { commands.get(6)!() })
+      expect(mockGo.InsertDocument).not.toHaveBeenCalled()
+    })
+
+    it('opens a comparison before saving and keeps the draft unchanged on Escape', async () => {
+      renderEditor()
+      const draft = '{"_id":"doc123","name":"Draft"}'
+      await changeEditor(draft)
+      fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+      const dialog = screen.getByRole('dialog', { name: 'Review changes' })
+      expect(within(dialog).getByText('Database version')).toBeInTheDocument()
+      expect(within(dialog).getByText('Local changes')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('diff-original')).toHaveTextContent('Test User')
+      expect(within(dialog).getByTestId('diff-modified')).toHaveTextContent('Draft')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByTestId('mock-editor')).toHaveValue(draft)
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+    })
+
+    it('uses the same conflict check when applying a reviewed change', async () => {
+      mockGo.GetDocument.mockResolvedValueOnce('{"_id":"doc123","name":"Newer"}')
+      renderEditor()
+      await changeEditor('{"_id":"doc123","name":"Draft"}')
+      fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
+      })
+      expect(screen.getByRole('alertdialog', { name: 'Document Changed in Database' })).toBeInTheDocument()
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+    })
+
+    it('honors saved read-only access even without a readOnly prop or an enabled toolbar', async () => {
+      connection.getConnectionById.mockReturnValue({ id: 'test-conn', name: 'Accounts', readOnly: true })
+      renderEditor({ mode: 'insert', document: null, documentId: null })
+      expect(screen.getByText('Read-only')).toBeInTheDocument()
+      expect(screen.getByTestId('mock-editor')).toHaveAttribute('readonly')
+      await act(async () => { commands.get(6)!() })
+      expect(mockGo.InsertDocument).not.toHaveBeenCalled()
+    })
+
+    it('checks _id with the current buffer on the keyboard shortcut, including after making a view editable', async () => {
+      const { rerender } = render(<AllProviders><DocumentEditView {...defaultProps} mode="view" /></AllProviders>)
+      const shortcut = commands.get(5)!
+      await act(async () => { shortcut() })
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+      rerender(<AllProviders><DocumentEditView {...defaultProps} mode="edit" /></AllProviders>)
+      await changeEditor('{"_id":"new-id","name":"Local"}')
+      await act(async () => { shortcut() })
+      expect(screen.getByText('Document _id Changed')).toBeInTheDocument()
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+      expect(mockGo.InsertDocument).not.toHaveBeenCalled()
+    })
+
+    it('locks editing across a pending conflict check and refuses a write if access changes', async () => {
+      let finishCheck!: (text: string) => void
+      mockGo.GetDocument.mockImplementationOnce(() => new Promise<string>(resolve => { finishCheck = resolve }))
+      const { rerender } = render(<AllProviders><DocumentEditView {...defaultProps} /></AllProviders>)
+      await changeEditor('{"_id":"doc123","name":"Changed"}')
+      await act(async () => { commands.get(5)!() })
+      expect(screen.getByTestId('mock-editor')).toHaveAttribute('readonly')
+      await act(async () => { commands.get(5)!() })
+      expect(mockGo.GetDocument).toHaveBeenCalledTimes(1)
+
+      rerender(<AllProviders><DocumentEditView {...defaultProps} readOnly /></AllProviders>)
+      await act(async () => { finishCheck(JSON.stringify(defaultProps.document)) })
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+    })
+
+    it('protects a recovered draft on a read-only connection from dirty-close saves', async () => {
+      tabMocks.getContentDraft.mockReturnValue({ content: '{"_id":"doc123","name":"Draft"}', baseline: '{"_id":"doc123"}' })
+      renderEditor({ readOnly: true })
+      let pending!: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      const dialog = screen.getByRole('alertdialog')
+      expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveAttribute('data-dialog-initial')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(await pending).toBe(false)
+      expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
+    })
+
+    it('finishes the original close request after a changed _id is restored and saved', async () => {
+      renderEditor()
+      await changeEditor('{"_id":"other","name":"Changed"}')
+      let pending!: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Save' })) })
+      expect(screen.getByRole('alertdialog', { name: 'Document _id Changed' })).toBeInTheDocument()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore Original _id and Save' })) })
+      expect(await pending).toBe(true)
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(mockGo.UpdateDocument).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps insert-on-close locked through draft cleanup without opening a replacement tab', async () => {
+      let finishCleanup!: () => void
+      tabMocks.clearContentDraft.mockImplementationOnce(() => new Promise<void>(resolve => { finishCleanup = resolve }))
+      const onInsertComplete = vi.fn()
+      renderEditor({ document: null, documentId: null, mode: 'insert', onInsertComplete })
+      await changeEditor('{"name":"New"}')
+      let pending!: Promise<boolean>
+      await act(async () => { pending = tabMocks.closeHandler!() })
+      const prompt = screen.getByRole('alertdialog')
+      const save = within(prompt).getByRole('button', { name: 'Save' })
+      await act(async () => { fireEvent.click(save) })
+      expect(tabMocks.clearContentDraft).toHaveBeenCalledWith('test-tab')
+      expect(save).toBeDisabled()
+      expect(within(prompt).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(prompt).toBeInTheDocument()
+      await act(async () => { finishCleanup() })
+      expect(await pending).toBe(true)
+      expect(mockGo.InsertDocument).toHaveBeenCalledTimes(1)
+      expect(mockGo.GetDocument).not.toHaveBeenCalled()
+      expect(onInsertComplete).not.toHaveBeenCalled()
     })
 
     it('saves an existing document when _id is unchanged', async () => {
@@ -511,6 +686,44 @@ describe('DocumentEditView', () => {
       expect(mockGo.UpdateDocument).not.toHaveBeenCalled()
     })
 
+    it('retries only the read if a successful insert could not be reopened', async () => {
+      const onInsertComplete = vi.fn()
+      const created = { _id: 'new-doc-id', name: 'New' }
+      mockGo.GetDocument.mockRejectedValueOnce(new Error('connection lost')).mockResolvedValueOnce(JSON.stringify(created))
+      renderEditor({ mode: 'insert', document: null, documentId: null, onInsertComplete })
+      await changeEditor('{"name":"New"}')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Insert' })) })
+
+      expect(screen.getByText('Inserted')).toBeInTheDocument()
+      expect(screen.getByTestId('mock-editor')).toHaveValue('{"name":"New"}')
+      expect(screen.getByTestId('mock-editor')).toHaveAttribute('readonly')
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Insert' })).not.toBeInTheDocument()
+      expect(onInsertComplete).not.toHaveBeenCalled()
+
+      await act(async () => { commands.get(6)!() })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry open' })) })
+      expect(mockGo.InsertDocument).toHaveBeenCalledTimes(1)
+      expect(mockGo.GetDocument).toHaveBeenCalledTimes(2)
+      expect(onInsertComplete).toHaveBeenCalledWith(created, 'new-doc-id')
+    })
+
+    it('ignores a retry that finishes after the insert tab is closed', async () => {
+      const onInsertComplete = vi.fn()
+      let finishRetry!: (text: string) => void
+      mockGo.GetDocument.mockRejectedValueOnce(new Error('connection lost'))
+        .mockImplementationOnce(() => new Promise<string>(resolve => { finishRetry = resolve }))
+      const { unmount } = renderEditor({ mode: 'insert', document: null, documentId: null, onInsertComplete })
+      await changeEditor('{"name":"New"}')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Insert' })) })
+      fireEvent.click(screen.getByRole('button', { name: 'Retry open' }))
+      expect(await tabMocks.closeHandler!()).toBe(true)
+      unmount()
+      await act(async () => { finishRetry('{"_id":"new-doc-id","name":"New"}') })
+      expect(onInsertComplete).not.toHaveBeenCalled()
+      expect(mockGo.InsertDocument).toHaveBeenCalledTimes(1)
+    })
+
     it('blocks stale save when the database document changed', async () => {
       mockGo.GetDocument.mockResolvedValueOnce(JSON.stringify({ _id: 'doc123', name: 'Remote User', age: 25 }))
       renderEditor()
@@ -583,11 +796,10 @@ describe('DocumentEditView', () => {
     it('cancels a dirty close without losing the tab', async () => {
       renderEditor()
       await changeEditor('{ invalid')
-      let mayClose: boolean | undefined
       let pending: Promise<boolean>
       await act(async () => { pending = tabMocks.closeHandler!() })
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })) })
-      mayClose = await pending!
+      const mayClose = await pending!
       expect(mayClose).toBe(false)
       expect(screen.getByTestId('mock-editor')).toHaveValue('{ invalid')
     })
@@ -595,11 +807,10 @@ describe('DocumentEditView', () => {
     it('discards a dirty close and clears its recovered draft', async () => {
       renderEditor()
       await changeEditor('{ invalid')
-      let mayClose: boolean | undefined
       let pending: Promise<boolean>
       await act(async () => { pending = tabMocks.closeHandler!() })
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard' })) })
-      mayClose = await pending!
+      const mayClose = await pending!
       expect(mayClose).toBe(true)
       expect(tabMocks.clearContentDraft).toHaveBeenCalledWith('test-tab')
     })
@@ -661,7 +872,10 @@ describe('DocumentEditView', () => {
       let pending: Promise<boolean>
       await act(async () => { pending = tabMocks.closeHandler!() })
       await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).slice(-1)[0]) })
-      expect(screen.getByText('Save changes before closing?')).toBeInTheDocument()
+      const prompt = screen.getByRole('alertdialog', { name: 'Save changes before closing?' })
+      expect(within(prompt).getByText('doc123')).toBeInTheDocument()
+      expect(within(prompt).getByText('testdb.users')).toBeInTheDocument()
+      expect(within(prompt).getByText('Test connection')).toBeInTheDocument()
       await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' }).slice(-1)[0]) })
       await pending!
     })
@@ -673,7 +887,7 @@ describe('DocumentEditView', () => {
         </AllProviders>
       )
 
-      expect(screen.getByText('(view only)')).toBeInTheDocument()
+      expect(screen.getByText('View only')).toBeInTheDocument()
       expect(screen.getByLabelText('Make editable')).toBeInTheDocument()
     })
 
@@ -696,7 +910,7 @@ describe('DocumentEditView', () => {
         </AllProviders>
       )
 
-      expect(screen.getByText('(view only)')).toBeInTheDocument()
+      expect(screen.getByText('Read-only')).toBeInTheDocument()
       expect(screen.queryByLabelText('Make editable')).not.toBeInTheDocument()
     })
   })
@@ -725,7 +939,7 @@ describe('DocumentEditView', () => {
         </AllProviders>
       )
 
-      expect(screen.getByText('Binary(03)')).toBeInTheDocument()
+      expect(screen.getByText('{"$binary":{"base64":"dGVzdA==","subType":"03"}}')).toBeInTheDocument()
     })
 
     it('displays UUID correctly', () => {
@@ -1168,7 +1382,7 @@ describe('DocumentEditView', () => {
         fireEvent.change(editor, { target: { value: '{"_id": "doc123", "name": "Changed"}' } })
       })
 
-      expect(screen.getByText('(modified)')).toBeInTheDocument()
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
     })
 
     it('does not show modified indicator when content matches original', () => {
@@ -1178,27 +1392,23 @@ describe('DocumentEditView', () => {
         </AllProviders>
       )
 
-      expect(screen.queryByText('(modified)')).not.toBeInTheDocument()
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
     })
   })
 })
 
 describe('DocumentEditView connection states', () => {
-  // Override connection mock for this describe block
-  beforeEach(() => {
-    vi.doMock('./contexts/ConnectionContext', () => ({
-      useConnection: () => ({
-        activeConnections: [], // Not connected
-        connectingIds: new Set<string>(),
-        connect: vi.fn(),
-      }),
-    }))
-  })
-
-  it('shows not connected message when disconnected', async () => {
-    // This test requires re-importing with the new mock
-    // For now, we verify the component structure supports this state
-    expect(true).toBe(true) // Placeholder - actual test would need dynamic mock
+  it('offers to reconnect and prevents saving when disconnected', () => {
+    connection.activeConnections = []
+    render(
+      <AllProviders>
+        <DocumentEditView connectionId="test-conn" database="testdb" collection="users" documentId="doc123" />
+      </AllProviders>
+    )
+    expect(screen.getByText('Not connected to database')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(connection.connect).toHaveBeenCalledWith('test-conn')
   })
 })
 

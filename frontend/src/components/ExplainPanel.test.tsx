@@ -99,7 +99,9 @@ describe('ExplainPanel', () => {
   it('displays keys examined', () => {
     render(<ExplainPanel result={mockResultWithIndex} />)
     expect(screen.getByText('Keys Examined')).toBeInTheDocument()
-    expect(screen.getByText('100')).toBeInTheDocument()
+    expect(screen.getByText('Keys Examined').nextElementSibling).toHaveTextContent('100')
+    expect(screen.getByText('Documents examined').nextElementSibling).toHaveTextContent('100')
+    expect(screen.getByText('Documents returned').nextElementSibling).toHaveTextContent('100')
   })
 
   it('displays rejected plans count', () => {

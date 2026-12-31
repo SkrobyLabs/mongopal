@@ -197,9 +197,21 @@ describe('Sidebar Search', () => {
     onManageIndexes: vi.fn(),
   }
 
-  it('renders search input with correct placeholder', () => {
-    render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  async function renderSidebar() {
+    // Settle the initial database and favorite requests before interacting.
+    let view!: ReturnType<typeof render>
+    await act(async () => { view = render(<Sidebar {...defaultProps} />) })
+    return view
+  }
+
+  async function searchFor(value: string) {
+    const input = screen.getByPlaceholderText('Search explorer')
+    await act(async () => { fireEvent.change(input, { target: { value } }) })
+  }
+
+  it('renders search input with correct placeholder', async () => {
+    await renderSidebar()
+    const searchInput = screen.getByPlaceholderText('Search explorer')
     expect(searchInput).toBeInTheDocument()
   })
 
@@ -209,7 +221,7 @@ describe('Sidebar Search', () => {
       pending[database] = resolve
     }))
     window.go!.main!.App!.ListCollections = listCollections
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     fireEvent.doubleClick(getTreeItemWithText(container, 'Production Server'))
     await screen.findByText('myapp_production')
     const production = getTreeItemWithText(container, 'myapp_production')
@@ -234,7 +246,7 @@ describe('Sidebar Search', () => {
     window.go!.main!.App!.ListCollections = vi.fn(() => new Promise<MockCollection[]>((_resolve, reject) => {
       rejectRequest = reject
     }))
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     fireEvent.doubleClick(getTreeItemWithText(container, 'Production Server'))
     await screen.findByText('myapp_production')
     fireEvent.click(getTreeToggle(getTreeItemWithText(container, 'myapp_production')))
@@ -243,9 +255,8 @@ describe('Sidebar Search', () => {
     expect(screen.queryByRole('status', { name: 'Loading collections for myapp_production' })).not.toBeInTheDocument()
   })
 
-  it('filters connections by name when typing in search', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('filters connections by name when typing in search', async () => {
+    const { container } = await renderSidebar()
 
     // All connections should be visible initially
     expect(findTreeItemWithText(container, 'Production Server')).toBe(true)
@@ -253,7 +264,7 @@ describe('Sidebar Search', () => {
     expect(findTreeItemWithText(container, 'Test Environment')).toBe(true)
 
     // Type in search
-    fireEvent.change(searchInput, { target: { value: 'Production' } })
+    await searchFor('Production')
 
     // Only Production Server should be visible
     expect(findTreeItemWithText(container, 'Production Server')).toBe(true)
@@ -262,8 +273,8 @@ describe('Sidebar Search', () => {
   })
 
   it('loads unexpanded connected metadata to find matching collections', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+    const { container } = await renderSidebar()
+    const searchInput = screen.getByPlaceholderText('Search explorer')
 
     fireEvent.change(searchInput, { target: { value: 'users' } })
 
@@ -285,8 +296,8 @@ describe('Sidebar Search', () => {
       resolveCollections = resolve
     }))
 
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+    const { container } = await renderSidebar()
+    const searchInput = screen.getByPlaceholderText('Search explorer')
 
     app.ListDatabases = vi.fn(() => new Promise<MockDatabase[]>(resolve => {
       resolveDatabases = resolve
@@ -312,8 +323,8 @@ describe('Sidebar Search', () => {
     })
   })
 
-  it('alt-click multi-selects connections and deselects selected connections', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('alt-click multi-selects connections and deselects selected connections', async () => {
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     const development = getTreeItemWithText(container, 'Development Server')
 
@@ -329,8 +340,8 @@ describe('Sidebar Search', () => {
     expect(development).toHaveAttribute('data-selected', 'true')
   })
 
-  it('command-click multi-selects connections on macOS-style input', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('command-click multi-selects connections on macOS-style input', async () => {
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     const development = getTreeItemWithText(container, 'Development Server')
 
@@ -341,8 +352,8 @@ describe('Sidebar Search', () => {
     expect(development).toHaveAttribute('data-selected', 'true')
   })
 
-  it('normal click resets multi-selection to a single item', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('normal click resets multi-selection to a single item', async () => {
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     const development = getTreeItemWithText(container, 'Development Server')
     const test = getTreeItemWithText(container, 'Test Environment')
@@ -356,8 +367,8 @@ describe('Sidebar Search', () => {
     expect(test).toHaveAttribute('data-selected', 'true')
   })
 
-  it('shift-click selects a same-type range from the last selected item', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('shift-click selects a same-type range from the last selected item', async () => {
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     const development = getTreeItemWithText(container, 'Development Server')
     const test = getTreeItemWithText(container, 'Test Environment')
@@ -370,8 +381,8 @@ describe('Sidebar Search', () => {
     expect(test).toHaveAttribute('data-selected', 'true')
   })
 
-  it('shift-click selects a reverse range in visible tree order', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('shift-click selects a reverse range in visible tree order', async () => {
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     const development = getTreeItemWithText(container, 'Development Server')
     const test = getTreeItemWithText(container, 'Test Environment')
@@ -386,7 +397,7 @@ describe('Sidebar Search', () => {
   })
 
   it('uses favorite database order for shift selection ranges', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     fireEvent.doubleClick(production)
 
@@ -422,7 +433,7 @@ describe('Sidebar Search', () => {
     ]
     mockConnections = [{ id: 'conn1', name: 'Nested Server', uri: 'mongodb://localhost:27017', folderId: 'child' }]
 
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const parent = getTreeItemWithText(container, 'Parent')
     fireEvent.click(getTreeToggle(parent))
     await screen.findByText('Child')
@@ -446,7 +457,7 @@ describe('Sidebar Search', () => {
   })
 
   it('does not multi-select different resource types', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(production)
@@ -464,7 +475,7 @@ describe('Sidebar Search', () => {
   })
 
   it('shows plural database actions when opening context menu on a selected database group', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(production)
@@ -487,7 +498,7 @@ describe('Sidebar Search', () => {
   })
 
   it('prunes selected databases that become hidden by a search filter', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     fireEvent.doubleClick(production)
     await screen.findByText('myapp_production')
@@ -497,13 +508,12 @@ describe('Sidebar Search', () => {
     fireEvent.click(productionDb, { altKey: true })
     fireEvent.click(stagingDb, { altKey: true })
 
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
-    fireEvent.change(searchInput, { target: { value: 'myapp_staging' } })
+    await searchFor('myapp_staging')
     await waitFor(() => {
       expect(getTreeItemWithText(container, 'myapp_staging')).toHaveAttribute('data-selected', 'true')
     })
 
-    fireEvent.change(searchInput, { target: { value: '' } })
+    await searchFor('')
     await waitFor(() => {
       expect(getTreeItemWithText(container, 'myapp_production')).toHaveAttribute('data-selected', 'false')
       expect(getTreeItemWithText(container, 'myapp_staging')).toHaveAttribute('data-selected', 'true')
@@ -511,7 +521,7 @@ describe('Sidebar Search', () => {
   })
 
   it('cancels a database drop when a confirmed target becomes hidden', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const production = getTreeItemWithText(container, 'Production Server')
     fireEvent.doubleClick(production)
     await screen.findByText('myapp_production')
@@ -526,32 +536,31 @@ describe('Sidebar Search', () => {
     expect(screen.getByText(/Production Server\/myapp_production/)).toBeInTheDocument()
     expect(screen.getByText(/Production Server\/myapp_staging/)).toBeInTheDocument()
 
-    fireEvent.change(screen.getByPlaceholderText('Search connections, databases, collections...'), { target: { value: 'myapp_production' } })
+    await searchFor('myapp_production')
     fireEvent.click(screen.getByText('Drop Databases'))
 
     expect(mockDropDatabase).not.toHaveBeenCalled()
   })
 
-  it('shows clear button when search has text', () => {
-    render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('shows clear button when search has text', async () => {
+    await renderSidebar()
 
     // No clear button initially
     expect(screen.queryByTitle('Clear search')).not.toBeInTheDocument()
 
     // Type in search
-    fireEvent.change(searchInput, { target: { value: 'test' } })
+    await searchFor('test')
 
     // Clear button should appear
     expect(screen.getByTitle('Clear search')).toBeInTheDocument()
   })
 
-  it('clears search when clicking clear button', () => {
-    render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...') as HTMLInputElement
+  it('clears search when clicking clear button', async () => {
+    await renderSidebar()
+    const searchInput = screen.getByPlaceholderText('Search explorer') as HTMLInputElement
 
     // Type in search
-    fireEvent.change(searchInput, { target: { value: 'test' } })
+    await searchFor('test')
     expect(searchInput.value).toBe('test')
 
     // Click clear button
@@ -562,35 +571,32 @@ describe('Sidebar Search', () => {
     expect(searchInput.value).toBe('')
   })
 
-  it('performs case-insensitive search', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('performs case-insensitive search', async () => {
+    const { container } = await renderSidebar()
 
     // Type lowercase
-    fireEvent.change(searchInput, { target: { value: 'production' } })
+    await searchFor('production')
 
     // Should still find Production Server
     expect(findTreeItemWithText(container, 'Production Server')).toBe(true)
     expect(findTreeItemWithText(container, 'Development Server')).toBe(false)
   })
 
-  it('shows "No matching connections" when search has no results', () => {
-    render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('shows "No matching connections" when search has no results', async () => {
+    await renderSidebar()
 
     // Type something that doesn't match anything
-    fireEvent.change(searchInput, { target: { value: 'zzznomatch' } })
+    await searchFor('zzznomatch')
 
     // Should show no matching message
     expect(screen.getByText('No matching connections')).toBeInTheDocument()
   })
 
-  it('shows partial text matches', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('shows partial text matches', async () => {
+    const { container } = await renderSidebar()
 
     // Search for "Server" which matches two connections
-    fireEvent.change(searchInput, { target: { value: 'Server' } })
+    await searchFor('Server')
 
     // Both servers should match
     expect(findTreeItemWithText(container, 'Production Server')).toBe(true)
@@ -598,21 +604,17 @@ describe('Sidebar Search', () => {
     expect(findTreeItemWithText(container, 'Test Environment')).toBe(false)
   })
 
-  it('highlights matching text in connection names', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
-    const searchInput = screen.getByPlaceholderText('Search connections, databases, collections...')
+  it('highlights matching text in connection names', async () => {
+    const { container } = await renderSidebar()
 
-    fireEvent.change(searchInput, { target: { value: 'Prod' } })
+    await searchFor('Prod')
 
-    // Look for highlight span with the matching text using CSS class selector
-    const highlightedSpans = container.querySelectorAll('span.bg-warning\\/30')
-    expect(highlightedSpans.length).toBeGreaterThan(0)
-    expect(highlightedSpans[0].textContent).toBe('Prod')
-    expect(highlightedSpans[0].classList.contains('text-warning')).toBe(true)
+    const highlight = container.querySelector('mark')
+    expect(highlight).toHaveTextContent('Prod')
   })
 
-  it('does not connect or expand a disconnected connection on single click', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('does not connect or expand a disconnected connection on single click', async () => {
+    const { container } = await renderSidebar()
     const developmentServer = getTreeItemWithText(container, 'Development Server')
 
     vi.clearAllMocks()
@@ -623,7 +625,7 @@ describe('Sidebar Search', () => {
   })
 
   it('updates the database tree when a connection is refreshed', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -641,8 +643,8 @@ describe('Sidebar Search', () => {
     expect(findTreeItemWithText(container, 'myapp_staging')).toBe(false)
   })
 
-  it('connects a disconnected connection on double click', () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+  it('connects a disconnected connection on double click', async () => {
+    const { container } = await renderSidebar()
     const developmentServer = getTreeItemWithText(container, 'Development Server')
 
     vi.clearAllMocks()
@@ -652,7 +654,7 @@ describe('Sidebar Search', () => {
   })
 
   it('selects but does not load a database on single click', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -668,7 +670,7 @@ describe('Sidebar Search', () => {
   })
 
   it('selects and loads a database on double click', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -684,7 +686,7 @@ describe('Sidebar Search', () => {
   })
 
   it('selects a collection on single click without opening a tab', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -702,7 +704,7 @@ describe('Sidebar Search', () => {
   })
 
   it('opens a collection on double click', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -721,7 +723,7 @@ describe('Sidebar Search', () => {
   })
 
   it('disconnects all active connections from the toolbar button', async () => {
-    render(<Sidebar {...defaultProps} />)
+    await renderSidebar()
 
     const disconnectAllButton = screen.getByRole('button', { name: 'Disconnect all connections' })
     expect(disconnectAllButton).toHaveAttribute('title', 'Disconnect All (1)')
@@ -740,7 +742,7 @@ describe('Sidebar Search', () => {
       resolveDisconnect = resolve
     }))
 
-    render(<Sidebar {...defaultProps} />)
+    await renderSidebar()
 
     const disconnectAllButton = screen.getByRole('button', { name: 'Disconnect all connections' })
     fireEvent.click(disconnectAllButton)
@@ -758,7 +760,7 @@ describe('Sidebar Search', () => {
   })
 
   it('clears sidebar selection and loaded tree data after disconnect all', async () => {
-    const { container } = render(<Sidebar {...defaultProps} />)
+    const { container } = await renderSidebar()
     const productionServer = getTreeItemWithText(container, 'Production Server')
 
     fireEvent.doubleClick(productionServer)
@@ -783,10 +785,10 @@ describe('Sidebar Search', () => {
     })
   })
 
-  it('hides the disconnect all toolbar button when no connections are active', () => {
+  it('hides the disconnect all toolbar button when no connections are active', async () => {
     mockActiveConnections = []
 
-    render(<Sidebar {...defaultProps} />)
+    await renderSidebar()
 
     expect(screen.queryByRole('button', { name: 'Disconnect all connections' })).not.toBeInTheDocument()
   })

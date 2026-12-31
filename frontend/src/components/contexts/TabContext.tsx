@@ -393,7 +393,7 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
   // Open a new query tab (for + button)
   const openNewQueryTab = useCallback((): void => {
     const tab = tabs.find(t => t.id === activeTab)
-    if (!tab || tab.type === 'document') return
+    if (!tab || !tab.collection) return
 
     const { connectionId, database, collection } = tab
     const conn = getConnectionById(connectionId)
@@ -584,11 +584,11 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
 
   const convertViewOnlyToEditable = useCallback((tabId: string): void => {
     setTabs(prev => prev.map(t =>
-      t.id === tabId && t.type === 'document' && t.viewOnly
+      t.id === tabId && t.type === 'document' && t.viewOnly && !getConnectionById(t.connectionId)?.readOnly
         ? { ...t, viewOnly: false, restored: false }
         : t
     ))
-  }, [])
+  }, [getConnectionById])
 
   const removeTab = useCallback((tabId: string): void => {
     setTabs(prev => {
@@ -596,7 +596,7 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
       if (tab) {
         const activeDraft = draftsRef.current.active[tabId]
         const closedDraft: ContentDraft = activeDraft || { tab: persistedTab(tab) }
-        const { [tabId]: removed, ...active } = draftsRef.current.active
+        const { [tabId]: _removed, ...active } = draftsRef.current.active
         const next = {
           ...draftsRef.current,
           active,

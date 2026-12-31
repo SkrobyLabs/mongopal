@@ -4,21 +4,8 @@ import JSONExportDialog from './JSONExportDialog'
 import BSONExportDialog from './BSONExportDialog'
 import type { ToolAvailability } from '../types/wails.d'
 
-interface DownloadIconProps {
-  className?: string
-}
-
-const DownloadIcon = ({ className = "w-4 h-4" }: DownloadIconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-  </svg>
-)
-
-const ChevronDownIcon = ({ className = "w-3 h-3" }: DownloadIconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-  </svg>
-)
+import { Archive, ChevronDown, FileJson, Table2, Upload } from 'lucide-react'
+import { QueryPopover } from './QueryPopover'
 
 interface GoApp {
   CheckToolAvailability?: () => Promise<ToolAvailability>
@@ -44,35 +31,9 @@ export default function CollectionExportButton({
   disabled = false
 }: CollectionExportButtonProps): React.JSX.Element {
   const [showDropdown, setShowDropdown] = useState(false)
-  const [showCSVDialog, setShowCSVDialog] = useState(false)
-  const [showJSONDialog, setShowJSONDialog] = useState(false)
-  const [showBSONDialog, setShowBSONDialog] = useState(false)
+  const [format, setFormat] = useState<'json' | 'csv' | 'bson' | null>(null)
   const [bsonAvailable, setBsonAvailable] = useState<boolean | null>(null)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!showDropdown) return
-    const handleClick = (e: MouseEvent): void => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setShowDropdown(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [showDropdown])
-
-  // Close dropdown on Escape
-  useEffect(() => {
-    if (!showDropdown) return
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        setShowDropdown(false)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showDropdown])
+  const anchor = useRef<HTMLButtonElement>(null)
 
   // Check BSON tool availability when dropdown opens
   useEffect(() => {
@@ -96,80 +57,68 @@ export default function CollectionExportButton({
 
   return (
     <>
-      <div className="relative" ref={dropdownRef}>
-        <button
-          className={`icon-btn p-1.5 hover:bg-surface-hover text-text-muted hover:text-text-light inline-flex items-center gap-0.5 ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-          onClick={handleClick}
-          disabled={disabled}
-          title={disabled ? 'Connect to database first' : 'Export collection'}
-        >
-          <DownloadIcon className="w-4 h-4" />
-          <ChevronDownIcon className="w-3 h-3" />
-        </button>
-
-        {showDropdown && (
-          <div className="absolute right-0 top-full mt-1 w-44 bg-surface-secondary border border-border rounded-lg shadow-xl z-50 py-1">
-            <button
-              className="w-full text-left px-3 py-1.5 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-light"
-              onClick={() => {
-                setShowDropdown(false)
-                setShowCSVDialog(true)
-              }}
-            >
-              Export as CSV
+      <button
+        ref={anchor}
+        className="btn btn-ghost query-toolbar-btn"
+        onClick={handleClick}
+        disabled={disabled}
+        aria-label="Export collection"
+        aria-expanded={showDropdown}
+        title={disabled ? 'Connect to database first' : 'Export collection'}
+      >
+        <Upload size={15} />
+        <span className="query-transfer-label">Export</span>
+        <ChevronDown className="query-transfer-label" size={13} />
+      </button>
+      {showDropdown && (
+        <QueryPopover anchor={anchor} onClose={() => setShowDropdown(false)} align="right" width={238} label="Export collection">
+          <div className="query-export-options">
+            <button onClick={() => { setShowDropdown(false); setFormat('json') }}>
+              <FileJson size={15} /> Export as JSON
             </button>
-            <button
-              className="w-full text-left px-3 py-1.5 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-light"
-              onClick={() => {
-                setShowDropdown(false)
-                setShowJSONDialog(true)
-              }}
-            >
-              Export as JSON
+            <button onClick={() => { setShowDropdown(false); setFormat('csv') }}>
+              <Table2 size={15} /> Export as CSV
             </button>
             {bsonAvailable && (
-              <>
-                <div className="my-1 border-t border-border" />
-                <button
-                  className="w-full text-left px-3 py-1.5 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-light"
-                  onClick={() => {
-                    setShowDropdown(false)
-                    setShowBSONDialog(true)
-                  }}
-                >
-                  Export with mongodump
-                </button>
-              </>
+              <button onClick={() => { setShowDropdown(false); setFormat('bson') }}>
+                <Archive size={15} /> Export with mongodump
+              </button>
             )}
           </div>
-        )}
-      </div>
+        </QueryPopover>
+      )}
 
       <CSVExportDialog
-        open={showCSVDialog}
+        open={format === 'csv'}
+        onFormatChange={setFormat}
+        bsonAvailable={bsonAvailable ?? false}
         connectionId={connectionId}
         database={database}
         collection={collection}
         currentFilter={currentFilter}
-        onClose={() => setShowCSVDialog(false)}
+        onClose={() => setFormat(null)}
       />
 
       <JSONExportDialog
-        open={showJSONDialog}
+        open={format === 'json'}
+        onFormatChange={setFormat}
+        bsonAvailable={bsonAvailable ?? false}
         connectionId={connectionId}
         database={database}
         collection={collection}
         currentFilter={currentFilter}
-        onClose={() => setShowJSONDialog(false)}
+        onClose={() => setFormat(null)}
       />
 
       <BSONExportDialog
-        open={showBSONDialog}
+        open={format === 'bson'}
+        onFormatChange={setFormat}
+        bsonAvailable={bsonAvailable ?? false}
         connectionId={connectionId}
         connectionName={connectionName || connectionId}
         database={database}
         collection={collection}
-        onClose={() => setShowBSONDialog(false)}
+        onClose={() => setFormat(null)}
       />
     </>
   )

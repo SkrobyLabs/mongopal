@@ -56,8 +56,20 @@ make test-integration           # all integration tests (requires Docker)
 make test-integration-go        # Go integration (testcontainers)
 make test-integration-frontend  # frontend integration
 
+make test-ui                    # Playwright in Chromium and WebKit
+make ui-preview                 # browser preview with sample data
+make ui-capture                 # capture the screen inventory
+make ui-review                  # pack the report into build/bin/MongoPal-review.html
+make test-native-smoke          # isolated macOS Wails runtime and close handshake
+make test-native-db             # macOS app with a disposable MongoDB 7 container
+make test-review                # verify the folder and single-file reports offline
 make test-coverage              # coverage reports
 ```
+
+Install the browsers once with `(cd frontend && npx playwright install chromium webkit)`.
+The [UI test guide](frontend/e2e/README.md) covers individual screen journeys, fixtures
+and captures. These checks are separate from the unit and integration targets. The
+[native checks](frontend/e2e/native.md) require a logged-in macOS desktop.
 
 ## Version metadata
 

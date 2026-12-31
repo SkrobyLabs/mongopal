@@ -5,75 +5,53 @@ import (
 	"sync"
 )
 
-// PauseController provides thread-safe pause/resume control for long-running operations.
-// It uses a condition variable to allow goroutines to block until resumed.
+// PauseController gates a group of transfers. Each pause owns a channel shared
+// by its waiters. Cancelling one context wakes it without resuming the others.
 type PauseController struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	paused bool
+	mu      sync.Mutex
+	resumed chan struct{}
 }
 
-// NewPauseController creates a new PauseController in the unpaused state.
-func NewPauseController() *PauseController {
-	pc := &PauseController{}
-	pc.cond = sync.NewCond(&pc.mu)
-	return pc
-}
+func NewPauseController() *PauseController { return &PauseController{} }
 
-// Pause sets the paused flag. Goroutines calling WaitIfPaused will block.
 func (pc *PauseController) Pause() {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-	pc.paused = true
+	if pc.resumed == nil {
+		pc.resumed = make(chan struct{})
+	}
 }
 
-// Resume clears the paused flag and wakes all waiting goroutines.
 func (pc *PauseController) Resume() {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-	pc.paused = false
-	pc.cond.Broadcast()
+	if pc.resumed != nil {
+		close(pc.resumed)
+		pc.resumed = nil
+	}
 }
 
-// IsPaused returns whether the controller is currently paused.
 func (pc *PauseController) IsPaused() bool {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-	return pc.paused
+	return pc.resumed != nil
 }
 
-// WaitIfPaused blocks until the controller is resumed (if paused).
-// Returns true if the operation should continue, false if the context was cancelled.
+// WaitIfPaused returns false as soon as the caller is cancelled, even when
+// the transfer manager has not explicitly resumed the remaining jobs.
 func (pc *PauseController) WaitIfPaused(ctx context.Context) bool {
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-	for pc.paused {
-		// Check for cancellation before waiting
+	for {
+		pc.mu.Lock()
+		resumed := pc.resumed
+		pc.mu.Unlock()
+		if resumed == nil {
+			return ctx.Err() == nil
+		}
 		select {
 		case <-ctx.Done():
 			return false
-		default:
+		case <-resumed:
+			// Recheck in case the group was paused again before we woke.
 		}
-		// Wait for resume signal
-		pc.cond.Wait()
 	}
-	// Check for cancellation after waking up
-	select {
-	case <-ctx.Done():
-		return false
-	default:
-		return true
-	}
-}
-
-// Reset clears the paused flag without broadcasting (used when an operation completes or is cancelled).
-func (pc *PauseController) Reset() {
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-	pc.paused = false
-}
-
-// Broadcast wakes all goroutines waiting on this controller (e.g. after cancellation).
-func (pc *PauseController) Broadcast() {
-	pc.cond.Broadcast()
 }

@@ -1,0 +1,214 @@
+.explorer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  padding: 0 10px;
+  background: var(--explorer-bg);
+  color: var(--explorer-text);
+  --explorer-hover: color-mix(in srgb, var(--explorer-text) 9%, transparent);
+  --explorer-line: color-mix(in srgb, var(--explorer-text) 16%, transparent);
+}
+.explorer-brand, .explorer-tools, .explorer-search, .explorer-links button {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.explorer-brand {
+  height: 56px;
+  padding-left: 6px;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.3;
+  letter-spacing: -.045em;
+}
+.explorer-brand button, .explorer-tools h2, .explorer-search, .explorer-tools, .explorer-tree .tree-glyph, .tree-count {
+  color: var(--explorer-muted);
+}
+.explorer-brand button { margin-left: auto; }
+.explorer .icon-btn {
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: 5px;
+}
+.explorer button:hover { background: var(--explorer-hover); color: var(--explorer-text); }
+.explorer :is(button, input):focus-visible {
+  outline: 2px solid var(--explorer-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.explorer-tools {
+  margin: 8px 0;
+  gap: 1px;
+}
+.explorer-tools h2 {
+  margin-right: auto;
+  padding-left: 6px;
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+.explorer-search {
+  height: 33px;
+  padding: 0 6px 0 9px;
+  margin: 0 3px 12px;
+  gap: 7px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--explorer-text) 21%, transparent);
+  background: color-mix(in srgb, var(--explorer-text) 4%, transparent);
+}
+.explorer-search:focus-within { border-color: var(--explorer-accent); box-shadow: 0 0 0 1px var(--explorer-accent); }
+.explorer-search input {
+  background: transparent;
+  font: inherit;
+  color: var(--explorer-text);
+  flex: 1;
+  min-width: 0;
+}
+.explorer .explorer-search input:focus-visible { outline: none; }
+.explorer-search input::placeholder { color: var(--explorer-muted); font-size: 12px; }
+.explorer kbd {
+  font: 500 11px var(--font-ui);
+  color: var(--explorer-muted);
+  margin-left: auto;
+}
+.explorer-search kbd {
+  border: 1px solid var(--explorer-line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.explorer-empty, .explorer-search-status {
+  font-size: 12px;
+  line-height: 18px;
+  padding: 0 6px 8px;
+  color: var(--explorer-muted);
+  overflow-wrap: anywhere;
+}
+.explorer-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--explorer-line) transparent;
+}
+.explorer-tree::-webkit-scrollbar { width: 5px; }
+.explorer-tree::-webkit-scrollbar-track { background: none; }
+.explorer-tree::-webkit-scrollbar-thumb { background: var(--explorer-line); }
+.tree-item {
+  display: flex;
+  align-items: center;
+  position: relative;
+  height: 31px;
+  padding-right: 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  gap: 6px;
+  line-height: 18px;
+  font-size: 13px;
+}
+.tree-glyph, .tree-chevron, .tree-favorite {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  border-radius: 4px;
+}
+.tree-chevron { color: var(--explorer-muted); }
+.tree-label {
+  flex: 1;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tree-item[data-status] { margin: 3px 0; min-height: 32px; }
+.tree-item[data-status] .tree-label { display: flex; align-items: center; font-weight: 600; }
+.tree-count { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tree-item:hover { background: var(--explorer-hover); }
+.tree-item:focus-visible {
+  outline: 2px solid var(--explorer-accent);
+  outline-offset: -2px;
+}
+.tree-item.selected {
+  color: var(--explorer-ink);
+  background: var(--explorer-accent);
+  font-weight: 550;
+}
+.tree-item.selected:focus-visible {
+  outline-color: var(--explorer-ink);
+  outline-offset: -3px;
+}
+.tree-item.selected :is(.tree-chevron, .tree-glyph, .tree-favorite, .tree-count) { color: inherit; }
+.tree-item.selected .tree-count { opacity: .88; }
+.tree-item.selected button:hover {
+  background: color-mix(in srgb, var(--explorer-ink) 16%, transparent);
+  color: inherit;
+}
+.tree-group { position: relative; }
+.tree-group::before {
+  position: absolute;
+  pointer-events: none;
+  content: '';
+  left: min(var(--indent), 30%);
+  top: 3px;
+  bottom: 3px;
+  width: 1px;
+  background: var(--explorer-line);
+}
+.tree-favorite {
+  color: var(--explorer-muted);
+  opacity: 0;
+}
+.tree-item:hover .tree-favorite, .tree-favorite.is-favorite, .tree-favorite:focus-visible { opacity: 1; }
+.tree-favorite.is-favorite { color: #fbd486; }
+.tree-lock {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 10px;
+  color: #ffda97;
+  gap: 2px;
+  font-weight: 550;
+  margin-left: 6px;
+}
+.tree-item.selected .tree-lock, .tree-item.selected .tree-glyph { color: inherit !important; }
+.tree-item[data-status="connected"] .tree-status {
+  background: #66dfb6;
+  box-shadow: 0 0 0 3px #68dbb71b;
+}
+.tree-item.selected[data-status="connected"] .tree-status { background: var(--explorer-ink); }
+.tree-item:not(:hover) .tree-favorite:not(.is-favorite, :focus-visible) { display: none; }
+.tree-item:hover .tree-favorite:not(.is-favorite) + .tree-count { display: none; }
+.explorer mark {
+  border-radius: 3px;
+  color: inherit;
+  font-weight: 650;
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.explorer-links {
+  border-top: 1px solid var(--explorer-line);
+  padding: 9px 0;
+}
+.explorer-links button {
+  width: 100%;
+  border-radius: 6px;
+  height: 34px;
+  padding: 0 9px;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.explorer-links svg { color: var(--explorer-muted); }
+.explorer-links button[aria-expanded=true] { background: var(--explorer-hover); }
+@media (max-height: 650px) {
+  .explorer-brand { height: 40px; }
+  .explorer-tools { margin: 4px 0; }
+  .explorer-search { margin-bottom: 6px; }
+  .explorer-links { padding: 5px 0; }
+  .explorer-links button { height: 30px; }
+  .tree-item { height: 28px; }
+}

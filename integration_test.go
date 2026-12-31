@@ -13,9 +13,11 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -915,10 +917,6 @@ func TestIntegration_ExportImport_RoundTrip(t *testing.T) {
 	tmpDir := t.TempDir()
 	exportPath := tmpDir + "/test_export.zip"
 
-	// We can't fully test ExportDatabases because it opens a file dialog,
-	// but we can test the internal export logic by creating the zip manually
-	// For now, test PreviewImportFile and DryRunImport with a pre-created zip
-
 	t.Run("GetDatabasesForExport returns databases", func(t *testing.T) {
 		dbs, err := tc.app.GetDatabasesForExport(tc.connID)
 		require.NoError(t, err)
@@ -934,62 +932,93 @@ func TestIntegration_ExportImport_RoundTrip(t *testing.T) {
 		assert.True(t, found, "Should find exportdb in list")
 	})
 
-	// Test creating an export manually (simulating what ExportDatabases does)
-	t.Run("Manual export creates valid zip", func(t *testing.T) {
-		ctx := context.Background()
-
-		// Create zip file manually
-		zipFile, err := os.Create(exportPath)
+	// Passing a path bypasses the native picker and exercises the same
+	// writer, finalization and cancellation lifecycle as the desktop.
+	t.Run("Generated ZIP opens as an import", func(t *testing.T) {
+		require.NoError(t, tc.app.ExportDatabases(tc.connID, []string{"exportdb"}, exportPath))
+		archive, err := zip.OpenReader(exportPath)
 		require.NoError(t, err)
-
-		zipWriter := zip.NewWriter(zipFile)
-
-		// Create manifest
-		manifest := ExportManifest{
-			Version:    "1.0",
-			ExportedAt: time.Now(),
-			Databases: []ExportManifestDatabase{
-				{
-					Name: "exportdb",
-					Collections: []ExportManifestCollection{
-						{Name: "users", DocCount: 2, IndexCount: 0},
-						{Name: "orders", DocCount: 1, IndexCount: 0},
-					},
-				},
-			},
+		defer archive.Close()
+		for _, name := range []string{"manifest.json", "exportdb/users/documents.ndjson", "exportdb/orders/documents.ndjson"} {
+			entry, err := archive.Open(name)
+			require.NoError(t, err)
+			require.NoError(t, entry.Close())
 		}
+	})
 
-		// Write manifest
-		manifestWriter, err := zipWriter.Create("manifest.json")
+	t.Run("Preview and replacement agree when two databases contain users", func(t *testing.T) {
+		multi := tmpDir + "/two-sources.zip"
+		tc.seedTestData(t, "second", "users", []bson.M{{"name": "Wrong source"}})
+		tc.seedTestData(t, "target", "users", []bson.M{{"name": "Previous"}})
+		require.NoError(t, tc.app.CreateIndex(tc.connID, "exportdb", "users",
+			map[string]int{"age": 1, "name": -1}, IndexOptions{
+				KeyOrder: []string{"name", "age"}, Unique: true, Name: "ordered",
+			}))
+		require.NoError(t, tc.app.ExportDatabases(tc.connID, []string{"exportdb", "second"}, multi))
+		opts := ImportOptions{FilePath: multi, SourceDatabase: "exportdb", Collections: []string{"users"}, Mode: "override"}
+		target := tc.client.Database("target").Collection("users")
+		preview, err := tc.app.DryRunImportCollections(tc.connID, "target", opts)
 		require.NoError(t, err)
-		json.NewEncoder(manifestWriter).Encode(manifest)
-
-		// Export users collection
-		usersWriter, err := zipWriter.Create("exportdb/users/documents.ndjson")
+		require.EqualValues(t, 1, preview.DocumentsDropped)
+		require.EqualValues(t, 2, preview.DocumentsInserted)
+		require.NoError(t, target.FindOne(context.Background(), bson.M{"name": "Previous"}).Err())
+		result, err := tc.app.ImportCollections(tc.connID, "target", opts)
 		require.NoError(t, err)
-		cursor, _ := tc.client.Database("exportdb").Collection("users").Find(ctx, bson.M{})
-		for cursor.Next(ctx) {
-			jsonBytes, _ := bson.MarshalExtJSON(cursor.Current, true, false)
-			usersWriter.Write(jsonBytes)
-			usersWriter.Write([]byte("\n"))
+		require.Empty(t, result.Errors)
+		require.Equal(t, preview.DocumentsInserted, result.DocumentsInserted)
+		indexes, err := tc.app.ListIndexes(tc.connID, "target", "users")
+		require.NoError(t, err)
+		require.Len(t, indexes, 2)
+		for _, idx := range indexes {
+			if idx.Name == "_id_" {
+				continue
+			}
+			require.Equal(t, "ordered", idx.Name)
+			require.Equal(t, []string{"name", "age"}, idx.KeyOrder)
+			require.Equal(t, map[string]int{"name": -1, "age": 1}, idx.Keys)
+			require.True(t, idx.Unique)
 		}
-
-		// Export orders collection
-		ordersWriter, err := zipWriter.Create("exportdb/orders/documents.ndjson")
-		require.NoError(t, err)
-		cursor, _ = tc.client.Database("exportdb").Collection("orders").Find(ctx, bson.M{})
-		for cursor.Next(ctx) {
-			jsonBytes, _ := bson.MarshalExtJSON(cursor.Current, true, false)
-			ordersWriter.Write(jsonBytes)
-			ordersWriter.Write([]byte("\n"))
+		for _, name := range []string{"Alice", "Bob"} {
+			require.NoError(t, target.FindOne(context.Background(), bson.M{"name": name}).Err())
 		}
+		opts.SourceDatabase = "missing"
+		_, err = tc.app.ImportCollections(tc.connID, "target", opts)
+		require.Error(t, err)
+		count, err := target.CountDocuments(context.Background(), bson.M{})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, count)
+	})
 
-		zipWriter.Close()
-		zipFile.Close()
-
-		// Verify file exists
-		_, err = os.Stat(exportPath)
-		assert.NoError(t, err, "Export file should exist")
+	t.Run("JSON and CSV exports protect earlier files and flush before completion", func(t *testing.T) {
+		jsonPath := tmpDir + "/users.json"
+		csvPath := tmpDir + "/users.csv"
+		require.NoError(t, os.WriteFile(jsonPath, []byte("previous"), 0600))
+		require.NoError(t, os.WriteFile(csvPath, []byte("previous"), 0600))
+		require.Error(t, tc.app.ExportCollectionAsJSON(tc.connID, "exportdb", "users", "", JSONExportOptions{FilePath: jsonPath, Filter: "{"}))
+		require.Error(t, tc.app.ExportCollectionAsCSV(tc.connID, "exportdb", "users", "", CSVExportOptions{FilePath: csvPath, Filter: "{"}))
+		for _, path := range []string{jsonPath, csvPath} {
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "previous", string(data))
+		}
+		require.NoError(t, tc.app.ExportCollectionAsJSON(tc.connID, "exportdb", "users", "", JSONExportOptions{
+			FilePath: jsonPath, Array: true, Pretty: true,
+		}))
+		data, err := os.ReadFile(jsonPath)
+		require.NoError(t, err)
+		var docs []map[string]any
+		require.NoError(t, json.Unmarshal(data, &docs))
+		require.Len(t, docs, 2)
+		require.NoError(t, tc.app.ExportCollectionAsCSV(tc.connID, "exportdb", "users", "", CSVExportOptions{
+			FilePath: csvPath, IncludeHeaders: true,
+		}))
+		data, err = os.ReadFile(csvPath)
+		require.NoError(t, err)
+		rows, err := csv.NewReader(strings.NewReader(string(data))).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, []string{"_id", "age", "name"}, rows[0])
+		assert.ElementsMatch(t, []string{"Alice", "Bob"}, []string{rows[1][2], rows[2][2]})
 	})
 
 	t.Run("DryRunImport with skip mode shows correct counts and does NOT modify data", func(t *testing.T) {
@@ -1076,6 +1105,92 @@ func TestIntegration_ExportImport_RoundTrip(t *testing.T) {
 		// Verify only 2 users remain (the extra one is gone)
 		count, _ = tc.client.Database("exportdb").Collection("users").CountDocuments(context.Background(), bson.M{})
 		assert.Equal(t, int64(2), count, "Should have 2 users after override")
+	})
+}
+
+func TestIntegration_FileImportSafety(t *testing.T) {
+	tc := setupTestContainer(t)
+	defer tc.teardown(t)
+	require.NoError(t, tc.app.Connect(tc.connID))
+	const db = "importtest"
+	dir := t.TempDir()
+	ctx := context.Background()
+	for _, format := range []string{"json", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			path := dir + "/orders." + format
+			data := `[{"_id":"existing","item":"updated"},{"_id":"new","item":"new"}]`
+			if format == "csv" {
+				data = "_id,item\nexisting,updated\nnew,new\n"
+			}
+			require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+			tc.seedTestData(t, db, format, []bson.M{{"_id": "existing", "item": "original"}})
+			target := tc.client.Database(db).Collection(format)
+
+			run := func(preview bool, mode string) (*ImportResult, error) {
+				if format == "csv" {
+					opts := CSVImportOptions{FilePath: path, Delimiter: ",", HasHeaders: true, Mode: mode}
+					if preview {
+						return tc.app.DryRunImportCSV(tc.connID, db, format, opts)
+					}
+					return tc.app.ImportCSV(tc.connID, db, format, opts)
+				}
+				opts := JSONImportOptions{FilePath: path, Mode: mode}
+				if preview {
+					return tc.app.DryRunImportJSON(tc.connID, db, format, opts)
+				}
+				return tc.app.ImportJSON(tc.connID, db, format, opts)
+			}
+
+			keep, err := run(true, "skip")
+			require.NoError(t, err)
+			require.EqualValues(t, 1, keep.DocumentsInserted)
+			require.EqualValues(t, 1, keep.DocumentsSkipped)
+			replace, err := run(true, "override")
+			require.NoError(t, err)
+			require.EqualValues(t, 2, replace.DocumentsInserted)
+			require.Zero(t, replace.DocumentsSkipped)
+			require.EqualValues(t, 1, replace.DocumentsDropped)
+			require.NoError(t, target.FindOne(ctx, bson.M{"item": "original"}).Err())
+			actual, err := run(false, "override")
+			require.NoError(t, err)
+			require.Equal(t, replace.DocumentsInserted, actual.DocumentsInserted)
+			require.NoError(t, target.FindOne(ctx, bson.M{"item": "updated"}).Err())
+			repeat, err := run(false, "skip")
+			require.NoError(t, err)
+			require.Zero(t, repeat.DocumentsInserted)
+			require.EqualValues(t, 2, repeat.DocumentsSkipped)
+
+			// A file can disappear while the confirmation dialog is open.
+			require.NoError(t, os.Rename(path, path+".moved"))
+			_, err = run(false, "override")
+			require.Error(t, err)
+			count, err := target.CountDocuments(ctx, bson.M{})
+			require.NoError(t, err)
+			require.EqualValues(t, 2, count)
+		})
+	}
+
+	t.Run("connection switches to read-only while dialogs are open", func(t *testing.T) {
+		path := dir + "/readonly.json"
+		require.NoError(t, os.WriteFile(path, []byte(`[{"item":"blocked"}]`), 0600))
+		tc.seedTestData(t, db, "protected", []bson.M{{"item": "original"}, {"item": "untouched"}})
+		conn, err := tc.app.GetExtendedConnection(tc.connID)
+		require.NoError(t, err)
+		conn.ReadOnly = true
+		require.NoError(t, tc.app.SaveExtendedConnection(conn))
+		opts := JSONImportOptions{FilePath: path, Mode: "override"}
+		preview, err := tc.app.DryRunImportJSON(tc.connID, db, "protected", opts)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, preview.DocumentsDropped)
+		_, err = tc.app.ImportJSON(tc.connID, db, "protected", opts)
+		require.ErrorContains(t, err, "read-only")
+		_, err = tc.app.InsertDocument(tc.connID, db, "protected", `{"item":"blocked"}`)
+		require.ErrorContains(t, err, "read-only")
+		require.ErrorContains(t, tc.app.ClearCollection(tc.connID, db, "protected"), "read-only")
+		require.ErrorContains(t, tc.app.DropCollection(tc.connID, db, "protected"), "read-only")
+		count, err := tc.client.Database(db).Collection("protected").CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, count)
 	})
 }
 

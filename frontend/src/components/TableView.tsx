@@ -1,15 +1,17 @@
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  getDocId,
-  formatValue as formatValueUtil,
+  ArrowUpNarrowWide, ArrowDownWideNarrow, Braces, Brackets, CalendarClock,
+  Check, ChevronDown, ChevronRight, Columns2, Copy, Ellipsis, Eye, EyeOff,
+  Filter, Hash, KeyRound, Layers, LockKeyhole, Pencil, Pin, PinOff,
+  ShieldOff, ToggleLeft, Trash2, Type, X, type LucideIcon,
+} from 'lucide-react'
+import { columnProfile, describeCell, documentActionId, isNumeric, readCell, type CellType } from './queryCells'
+import './QueryTable.css'
+import {
   getRawValue,
-  getNestedValue,
   extractColumns,
-  columnHasExpandableObjects,
-  getDefaultColumnWidth,
   MongoDocument,
-  FormattedValue,
 } from '../utils/tableViewUtils'
 import { loadSettings, AppSettings } from './Settings'
 
@@ -26,6 +28,7 @@ interface DocumentContextMenu {
   doc: MongoDocument
   cellKey: string | null
   cellValue: unknown
+  rowNumber: number
 }
 
 /**
@@ -67,13 +70,6 @@ interface ColumnWidths {
  */
 interface ColumnStorageData {
   [key: string]: string[]
-}
-
-/**
- * Props for icon components
- */
-interface IconProps {
-  className?: string
 }
 
 /**
@@ -125,7 +121,11 @@ export interface TableViewProps {
 // =============================================================================
 
 // Virtual scrolling constants
-const ROW_HEIGHT = 37 // Height of each row in pixels
+const ROW_HEIGHT = 30
+const HEADER_HEIGHT = 32
+const CHECKBOX_WIDTH = 38
+const MENU_WIDTH = 36
+const EMPTY_COLUMNS = new Set<string>()
 const BUFFER_ROWS = 10 // Number of rows to render above/below viewport
 
 // localStorage key for frozen columns per collection
@@ -210,132 +210,29 @@ export function saveMaskedColumns(connectionId: string, database: string, collec
 }
 
 // =============================================================================
-// Formatting Functions
-// =============================================================================
-
-/**
- * JSX wrapper for formatValue utility - renders with appropriate styling
- */
-function formatValue(value: unknown): React.JSX.Element | string {
-  const formatted: FormattedValue = formatValueUtil(value)
-
-  switch (formatted.type) {
-    case 'null':
-    case 'undefined':
-      return <span className="text-text-muted italic">{formatted.display}</span>
-    case 'boolean':
-      return <span className={formatted.boolValue ? 'text-success' : 'text-error'}>{formatted.display}</span>
-    case 'number':
-    case 'numberLong':
-    case 'numberInt':
-    case 'numberDouble':
-      return <span className="text-info">{formatted.display}</span>
-    case 'string':
-      return formatted.display
-    case 'array':
-      return <span className="text-text-muted">{formatted.display}</span>
-    case 'date':
-      return <span className="text-purple-400">{formatted.display}</span>
-    case 'objectId':
-      return <span className="text-warning">{formatted.display}</span>
-    case 'binary':
-    case 'uuid':
-      return <span className="text-cyan-400">{formatted.display}</span>
-    case 'object':
-      return <span className="text-text-muted">{formatted.display}</span>
-    default:
-      return formatted.display
-  }
+// Column icons describe observed BSON types. Mixed fields keep a neutral icon.
+const columnIcons: Partial<Record<CellType, LucideIcon>> = {
+  objectId: KeyRound,
+  string: Type,
+  boolean: ToggleLeft,
+  array: Brackets,
+  object: Braces,
+  date: CalendarClock,
+  timestamp: CalendarClock,
 }
 
-// =============================================================================
-// Icon Components
-// =============================================================================
+function CellContent({ value, arrayLimit }: { value: unknown; arrayLimit: number }) {
+  const cell = describeCell(value, arrayLimit)
+  return (
+    <span
+      className={`query-cell-value query-cell-${cell.type}${isNumeric(cell.type) ? ' query-cell-number' : ''}`}
+      title={cell.title ?? cell.display}
+    >
+      {cell.display}
+    </span>
+  )
+}
 
-const CopyIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-  </svg>
-)
-
-const EditIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-  </svg>
-)
-
-const TrashIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-  </svg>
-)
-
-const ExpandIcon = ({ className = "w-3 h-3" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-  </svg>
-)
-
-const CollapseIcon = ({ className = "w-3 h-3" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-  </svg>
-)
-
-const CheckIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-  </svg>
-)
-
-const CompareIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-  </svg>
-)
-
-const CloseIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
-
-const FreezeIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3v18m0-18l-3 3m3-3l3 3M15 3v18m0-18l-3 3m3-3l3 3" />
-  </svg>
-)
-
-const UnfreezeIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8h16M4 16h16" />
-  </svg>
-)
-
-// EyeOffIcon used for both masking and hiding columns
-const EyeOffIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-  </svg>
-)
-const EyeIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-)
-
-// Alias for field masking feature
-const MaskIcon = EyeOffIcon
-
-const UnmaskIcon = ({ className = "w-4 h-4" }: IconProps): React.JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-)
-
-// =============================================================================
 // Main Component
 // =============================================================================
 
@@ -353,28 +250,32 @@ export default function TableView({
   connectionId = '',
   database = '',
   collection = '',
-  hiddenColumns = new Set<string>(),
+  hiddenColumns = EMPTY_COLUMNS,
   onHiddenColumnsChange = () => {},
-  // allAvailableColumns is passed for future column picker UI but not currently used
-  allAvailableColumns: _allAvailableColumns = [],
   onSort,
   onFilterByValue,
   queryActionsUnavailableReason,
 }: TableViewProps): React.JSX.Element {
   const [expandedColumns, setExpandedColumns] = useState<Set<string>>(new Set())
-  const rawColumns = useMemo(() => extractColumns(documents, expandedColumns), [documents, expandedColumns])
+  const topLevelColumns = useMemo(() => new Set(extractColumns(documents)), [documents])
+  const rawColumns = useMemo(() => [...new Set(extractColumns(documents, expandedColumns))], [documents, expandedColumns])
   const [contextMenu, setContextMenu] = useState<DocumentContextMenu | null>(null)
   const [documentMenuPlacement, setDocumentMenuPlacement] = useState<MenuPlacement | null>(null)
   const [headerContextMenu, setHeaderContextMenu] = useState<HeaderContextMenu | null>(null)
   const [headerMenuPlacement, setHeaderMenuPlacement] = useState<MenuPlacement | null>(null)
-  const [copiedField, setCopiedField] = useState<'value' | 'json' | null>(null)
+  const [copiedField, setCopiedField] = useState<'value' | 'json' | 'id' | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const headerMenuRef = useRef<HTMLDivElement>(null)
   const headerCheckboxRef = useRef<HTMLInputElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Settings for sticky column
-  const [settings] = useState<AppSettings>(() => loadSettings())
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
+  useEffect(() => {
+    const syncSettings = () => setSettings(loadSettings())
+    window.addEventListener('mongopal-settings-changed', syncSettings)
+    return () => window.removeEventListener('mongopal-settings-changed', syncSettings)
+  }, [])
 
   // Frozen columns state - per collection persistence
   const [frozenColumns, setFrozenColumns] = useState<Set<string>>(() => {
@@ -434,7 +335,8 @@ export default function TableView({
 
   // Reorder columns: filter out hidden, apply custom order, then put frozen first (LDH-02)
   const columns = useMemo(() => {
-    const visible = rawColumns.filter(col => !hiddenColumns.has(col))
+    const visible = rawColumns.filter(col => !hiddenColumns.has(col) &&
+      (topLevelColumns.has(col) || !hiddenColumns.has(col.split('.')[0])))
     // Apply custom column order if set
     let ordered = visible
     if (columnOrder.length > 0) {
@@ -449,16 +351,7 @@ export default function TableView({
     const frozen = ordered.filter(col => frozenColumns.has(col))
     const unfrozen = ordered.filter(col => !frozenColumns.has(col))
     return [...frozen, ...unfrozen]
-  }, [rawColumns, frozenColumns, hiddenColumns, columnOrder])
-
-  // Memoize columnHasExpandableObjects into a Map (LDH-02)
-  const expandableColumnsMap = useMemo(() => {
-    const map = new Map<string, boolean>()
-    columns.forEach(col => {
-      map.set(col, columnHasExpandableObjects(documents, col))
-    })
-    return map
-  }, [columns, documents])
+  }, [rawColumns, frozenColumns, hiddenColumns, columnOrder, topLevelColumns])
 
   // Toggle freeze on a column
   const toggleFreezeColumn = useCallback((column: string): void => {
@@ -498,7 +391,7 @@ export default function TableView({
 
   const handleColumnDrop = useCallback((e: React.DragEvent<HTMLTableCellElement>, targetCol: string) => {
     e.preventDefault()
-    if (!dragColumn || dragColumn === targetCol) {
+    if (dragColumn === null || dragColumn === targetCol) {
       setDragColumn(null)
       setDropTarget(null)
       return
@@ -519,29 +412,56 @@ export default function TableView({
 
   // Virtual scrolling state
   const [scrollTop, setScrollTop] = useState<number>(0)
-  const [containerHeight, setContainerHeight] = useState<number>(0)
+  const [containerHeight, setContainerHeight] = useState(0)
+  const [containerWidth, setContainerWidth] = useState(0)
 
   // Column resizing state
-  const [columnWidths, setColumnWidths] = useState<ColumnWidths>({})
+  const [customWidths, setCustomWidths] = useState<ColumnWidths>({})
   const resizingRef = useRef<ResizeState | null>(null)
 
   // Calculate virtual scrolling bounds
-  const totalHeight = documents.length * ROW_HEIGHT
-  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - BUFFER_ROWS)
+  const startIndex = Math.max(0, Math.min(documents.length, Math.floor(scrollTop / ROW_HEIGHT)) - BUFFER_ROWS)
   const endIndex = Math.min(
     documents.length,
-    Math.ceil((scrollTop + containerHeight) / ROW_HEIGHT) + BUFFER_ROWS
+    Math.ceil((scrollTop + Math.max(0, containerHeight - HEADER_HEIGHT)) / ROW_HEIGHT) + BUFFER_ROWS
   )
   const visibleDocuments = documents.slice(startIndex, endIndex)
-  const offsetY = startIndex * ROW_HEIGHT
+  const pendingFocus = useRef<number | null>(null)
 
-  // Update container height on mount and resize
-  useEffect(() => {
+  // Move focus after virtualization renders the destination, even across a whole page.
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    if (!container || pendingFocus.current === null) return
+    // WebKit clamps scrollTop as the previously focused rows unmount.
+    // The new spacer rows must be in the DOM before placing the viewport.
+    container.scrollTop = scrollTop
+    const row = container.querySelector<HTMLElement>(`[data-result-row="${pendingFocus.current}"]`)
+    row?.focus({ preventScroll: true })
+    pendingFocus.current = null
+  }, [scrollTop])
+
+  const focusRow = (index: number) => {
+    const container = containerRef.current
+    if (!container || index < 0 || index >= documents.length) return
+    const top = index * ROW_HEIGHT
+    const bottom = top + ROW_HEIGHT + HEADER_HEIGHT
+    const nextScroll = Math.min(top, Math.max(container.scrollTop, bottom - container.clientHeight))
+    if (nextScroll === scrollTop) {
+      container.querySelector<HTMLElement>(`[data-result-row="${index}"]`)?.focus({ preventScroll: true })
+    } else {
+      pendingFocus.current = index
+      setScrollTop(nextScroll)
+    }
+  }
+
+  // Size the viewport after layout, including after a hidden tab is restored.
+  useLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return
 
     const updateHeight = (): void => {
       setContainerHeight(container.clientHeight)
+      setContainerWidth(container.clientWidth)
     }
 
     updateHeight()
@@ -549,28 +469,45 @@ export default function TableView({
     resizeObserver.observe(container)
 
     return () => resizeObserver.disconnect()
-  }, [])
+  }, [documents.length])
 
   // Handle scroll for virtual scrolling
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>): void => {
     setScrollTop(e.currentTarget.scrollTop)
   }, [])
 
-  // Initialize column widths based on type and name
-  useEffect(() => {
-    const defaultWidths: ColumnWidths = {}
-    columns.forEach(col => {
-      if (!columnWidths[col]) {
-        defaultWidths[col] = getDefaultColumnWidth(col, documents)
+  const profiles = useMemo(() => new Map(columns.map(col =>
+    [col, columnProfile(col, documents, !topLevelColumns.has(col))]
+  )), [columns, documents, topLevelColumns])
+
+  // Share spare space among unresized fields, keeping frozen offsets in sync.
+  const { columnWidths, totalTableWidth } = useMemo(() => {
+    const widths: ColumnWidths = Object.create(null)
+    const flexible: string[] = []
+    let total = CHECKBOX_WIDTH + MENU_WIDTH
+    for (const col of columns) {
+      if (Object.prototype.hasOwnProperty.call(customWidths, col)) {
+        widths[col] = customWidths[col]
+      } else {
+        widths[col] = profiles.get(col)!.width
+        flexible.push(col)
       }
-    })
-    if (Object.keys(defaultWidths).length > 0) {
-      setColumnWidths(prev => ({ ...prev, ...defaultWidths }))
+      total += widths[col]
     }
-  }, [columns, documents])
+    if (flexible.length && total < containerWidth) {
+      let extra = containerWidth - total
+      flexible.forEach((col, i) => {
+        const share = Math.floor(extra / (flexible.length - i))
+        widths[col] += share
+        extra -= share
+      })
+      total = containerWidth
+    }
+    return { columnWidths: widths, totalTableWidth: total }
+  }, [columns, customWidths, profiles, containerWidth])
 
   // Handle column resize
-  const handleResizeStart = useCallback((e: ReactMouseEvent<HTMLDivElement>, column: string): void => {
+  const handleResizeStart = (e: ReactMouseEvent<HTMLDivElement>, column: string): void => {
     e.preventDefault()
     resizingRef.current = {
       column,
@@ -579,14 +516,14 @@ export default function TableView({
     }
     document.addEventListener('mousemove', handleResizeMove)
     document.addEventListener('mouseup', handleResizeEnd)
-  }, [columnWidths])
+  }
 
   const handleResizeMove = useCallback((e: globalThis.MouseEvent): void => {
     if (!resizingRef.current) return
     const { column, startX, startWidth } = resizingRef.current
     const diff = e.clientX - startX
     const newWidth = Math.max(60, startWidth + diff)
-    setColumnWidths(prev => ({ ...prev, [column]: newWidth }))
+    setCustomWidths(prev => ({ ...prev, [column]: newWidth }))
   }, [])
 
   const handleResizeEnd = useCallback((): void => {
@@ -630,8 +567,7 @@ export default function TableView({
   // Check if column is expanded
   const isColumnExpanded = (columnPath: string): boolean => expandedColumns.has(columnPath)
 
-  // Check if this is a sub-column (contains dots)
-  const isSubColumn = (columnPath: string): boolean => columnPath.includes('.')
+  const isSubColumn = (columnPath: string): boolean => !topLevelColumns.has(columnPath)
 
   // Get parent column path
   const getParentColumn = (columnPath: string): string => {
@@ -643,9 +579,10 @@ export default function TableView({
   // Calculate selection state for header checkbox
   const selectionState = useMemo((): 'none' | 'some' | 'all' => {
     if (selectedIds.size === 0) return 'none'
-    const selectableCount = documents.filter(doc => getDocId(doc)).length
-    if (selectedIds.size >= selectableCount && selectableCount > 0) return 'all'
-    return 'some'
+    const visibleIds = documents.map(documentActionId).filter((id): id is string => id !== null)
+    const selected = visibleIds.filter(id => selectedIds.has(id)).length
+    if (!selected) return 'none'
+    return selected === visibleIds.length ? 'all' : 'some'
   }, [selectedIds, documents])
 
   // Update header checkbox indeterminate state
@@ -675,7 +612,7 @@ export default function TableView({
       // Select all
       const newSet = new Set<string>()
       documents.forEach(doc => {
-        const docId = getDocId(doc)
+        const docId = documentActionId(doc)
         if (docId) newSet.add(docId)
       })
       onSelectionChange(newSet)
@@ -692,17 +629,22 @@ export default function TableView({
       }
     }
 
-    const handleScroll = (): void => setContextMenu(null)
+    const handleScroll = (e: Event): void => {
+      if (!(e.target instanceof Node) || !menuRef.current?.contains(e.target)) setContextMenu(null)
+    }
+    const handleResize = () => setContextMenu(null)
     const handleKeyDown = (e: globalThis.KeyboardEvent): void => {
       if (e.key === 'Escape') setContextMenu(null)
     }
 
     document.addEventListener('mousedown', handleClickOutside)
+    window.addEventListener('resize', handleResize)
     document.addEventListener('scroll', handleScroll, true)
     document.addEventListener('keydown', handleKeyDown)
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
+      window.removeEventListener('resize', handleResize)
       document.removeEventListener('scroll', handleScroll, true)
       document.removeEventListener('keydown', handleKeyDown)
     }
@@ -724,11 +666,11 @@ export default function TableView({
     const maxLeft = Math.max(MENU_VIEWPORT_MARGIN, window.innerWidth - rect.width - MENU_VIEWPORT_MARGIN)
     const left = Math.min(Math.max(contextMenu.x, MENU_VIEWPORT_MARGIN), maxLeft)
 
-    let top = contextMenu.y
+    let top = Math.max(contextMenu.y, MENU_VIEWPORT_MARGIN)
     let maxHeight: number | undefined
 
     if (contextMenu.y + rect.height + MENU_VIEWPORT_MARGIN <= window.innerHeight) {
-      top = contextMenu.y
+      top = Math.max(contextMenu.y, MENU_VIEWPORT_MARGIN)
     } else if (contextMenu.y - rect.height >= MENU_VIEWPORT_MARGIN) {
       top = contextMenu.y - rect.height
     } else {
@@ -822,7 +764,7 @@ export default function TableView({
   const openDocumentMenu = (doc: MongoDocument, anchor: HTMLElement): void => {
     const rect = anchor.getBoundingClientRect()
     setDocumentMenuPlacement({ left: rect.right, top: rect.bottom })
-    setContextMenu({ x: rect.right, y: rect.bottom, doc, cellKey: null, cellValue: undefined })
+    setContextMenu({ x: rect.right, y: rect.bottom, doc, rowNumber: documents.indexOf(doc) + 1, cellKey: null, cellValue: undefined })
   }
 
   const handleContextMenu = (e: ReactMouseEvent<HTMLTableRowElement | HTMLTableCellElement>, doc: MongoDocument, cellKey: string | null = null, cellValue: unknown = null): void => {
@@ -833,43 +775,35 @@ export default function TableView({
       x: e.clientX,
       y: e.clientY,
       doc,
+      rowNumber: documents.indexOf(doc) + 1,
       cellKey,
       cellValue,
     })
   }
 
-  const handleCopyValue = async (): Promise<void> => {
-    if (contextMenu?.cellValue !== undefined) {
-      try {
-        await navigator.clipboard.writeText(getRawValue(contextMenu.cellValue))
-        setCopiedField('value')
-        setTimeout(() => {
-          setContextMenu(null)
-          setCopiedField(null)
-        }, 600)
-        return
-      } catch (err) {
-        console.error('Failed to copy:', err)
+  const handleCopy = async (kind: 'value' | 'json' | 'id') => {
+    if (!contextMenu) return
+    try {
+      const value = kind === 'id' ? contextMenu.doc._id : contextMenu.cellValue
+      let text: string
+      if (kind === 'json') text = JSON.stringify(contextMenu.doc, null, 2)
+      else {
+        try {
+          text = getRawValue(value)
+        } catch {
+          // A BSON date outside JS's range cannot be converted to ISODate.
+          text = getRawValue(JSON.stringify(value))
+        }
       }
+      await navigator.clipboard.writeText(text)
+      setCopiedField(kind)
+      setTimeout(() => {
+        setContextMenu(current => current === contextMenu ? null : current)
+        setCopiedField(null)
+      }, 600)
+    } catch (err) {
+      console.error('Failed to copy:', err)
     }
-    setContextMenu(null)
-  }
-
-  const handleCopyDocumentJson = async (): Promise<void> => {
-    if (contextMenu?.doc) {
-      try {
-        await navigator.clipboard.writeText(JSON.stringify(contextMenu.doc, null, 2))
-        setCopiedField('json')
-        setTimeout(() => {
-          setContextMenu(null)
-          setCopiedField(null)
-        }, 600)
-        return
-      } catch (err) {
-        console.error('Failed to copy document:', err)
-      }
-    }
-    setContextMenu(null)
   }
 
   const handleView = (): void => {
@@ -900,284 +834,236 @@ export default function TableView({
 
   // Calculate left offsets for each frozen column (checkbox width + cumulative frozen column widths)
   const frozenColumnOffsets = useMemo(() => {
-    const offsets: { [column: string]: number } = {}
-    let currentOffset = 52 // Checkbox column width
+    const offsets: ColumnWidths = Object.create(null)
+    let currentOffset = CHECKBOX_WIDTH
     for (const col of frozenColumnsList) {
+      // Keep a usable scroll lane even if too many columns are frozen in a narrow tab.
+      if (containerWidth && currentOffset + columnWidths[col] + MENU_WIDTH + 60 > containerWidth) break
       offsets[col] = currentOffset
-      currentOffset += columnWidths[col] || getDefaultColumnWidth(col, documents)
+      currentOffset += columnWidths[col]
     }
     return offsets
-  }, [frozenColumnsList, columnWidths, documents])
+  }, [frozenColumnsList, columnWidths, containerWidth])
 
-  // Check if any columns are frozen (for checkbox column sticky behavior)
-  const hasFrozenColumns = frozenColumnsList.length > 0
+  const menuFocus = useRef<HTMLElement | null>(null)
+  const openMenu = contextMenu ? menuRef : headerContextMenu ? headerMenuRef : null
+  useLayoutEffect(() => {
+    if (!openMenu) return
+    menuFocus.current = document.activeElement as HTMLElement
+    openMenu.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+    return () => menuFocus.current?.focus({ preventScroll: true })
+  }, [openMenu])
 
-  // Calculate total table width to ensure header and body tables match
-  const totalTableWidth = useMemo(() => {
-    let width = 52 // Checkbox column
-    columns.forEach(col => {
-      width += columnWidths[col] || getDefaultColumnWidth(col, documents)
-    })
-    return width
-  }, [columns, columnWidths, documents])
-
-  if (documents.length === 0) {
-    return (
-      <div className="h-full flex flex-col">
-        <div className="flex-1 flex items-center justify-center text-text-muted">
-          No documents to display
-        </div>
-      </div>
-    )
+  const navigateMenu = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.stopPropagation()
+      event.preventDefault()
+      setHeaderContextMenu(null)
+      setContextMenu(null)
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+      const index = items.findIndex(item => item === document.activeElement)
+      items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length]?.focus()
+    }
   }
 
-  return (
-    <div className="h-full flex flex-col">
-      <div
-        ref={containerRef}
-        className="flex-1 overflow-auto"
-        onScroll={handleScroll}
-      >
-        <div style={{ height: totalHeight, position: 'relative' }}>
-          <table
-            className="text-sm table-fixed"
-            role="grid"
-            aria-label="Documents table"
-            style={{ position: 'sticky', top: 0, zIndex: 20, width: totalTableWidth }}
-          >
-          {/* Colgroup to enforce column widths */}
-          <colgroup>
-            <col style={{ width: 52 }} />
-            {columns.map(col => (
-              <col key={col} style={{ width: columnWidths[col] || getDefaultColumnWidth(col, documents) }} />
-            ))}
-          </colgroup>
-          <thead className="bg-surface-hover select-none">
-            <tr role="row">
-              {/* Checkbox column header */}
-              <th
-                scope="col"
-                className={`px-3 py-2 text-left border-b border-border bg-surface-hover ${hasFrozenColumns ? 'sticky left-0 z-30' : ''}`}
-                style={{ width: 52, minWidth: 52 }}
-              >
-                <input
-                  ref={headerCheckboxRef}
-                  type="checkbox"
-                  checked={selectionState === 'all'}
-                  onChange={toggleAllSelection}
-                  aria-label={selectionState === 'all' ? 'Deselect all documents' : 'Select all documents'}
-                  title={selectionState === 'all' ? 'Deselect all' : 'Select all'}
-                />
-              </th>
-              {columns.map((col, _colIndex) => {
-                const canExpand = expandableColumnsMap.get(col) ?? false
-                const isExpanded = isColumnExpanded(col)
-                const isSub = isSubColumn(col)
-                const displayName = isSub ? col.split('.').pop()! : col
-                const parentCol = isSub ? getParentColumn(col) : null
-                const isFrozen = frozenColumns.has(col)
-                const isMasked = maskedColumns.has(col)
-                const frozenOffset = isFrozen ? frozenColumnOffsets[col] : undefined
+  if (!documents.length) {
+    return <div className="query-empty">No documents to display</div>
+  }
 
-                return (
+  const activeColumn = headerContextMenu?.column
+  const maskedId = maskedColumns.has('_id')
+  const menuId = contextMenu && documentActionId(contextMenu.doc)
+  const noIdReason = 'This action needs a document ID that can be addressed unambiguously.'
+  const compareId = compareSourceDoc && documentActionId(compareSourceDoc)
+  const menuIsSource = compareSourceDoc === contextMenu?.doc || (compareId && compareId === menuId)
+  const canFilter = contextMenu?.cellValue !== undefined && Boolean(onFilterByValue)
+
+  return (
+    <div ref={containerRef} className="query-table-scroll" onScroll={handleScroll}>
+      <table
+        className="query-table"
+        role="grid"
+        aria-label="Documents table"
+        aria-rowcount={documents.length + 1}
+        aria-multiselectable
+        style={{ width: totalTableWidth }}
+      >
+        <colgroup>
+          <col style={{ width: CHECKBOX_WIDTH }} />
+          {columns.map(col => <col key={col} style={{ width: columnWidths[col] }} />)}
+          <col style={{ width: MENU_WIDTH }} />
+        </colgroup>
+        <thead>
+          <tr style={{ height: HEADER_HEIGHT }}>
+            <th scope="col" className="query-row-check">
+              <input
+                ref={headerCheckboxRef}
+                type="checkbox"
+                checked={selectionState === 'all'}
+                onChange={toggleAllSelection}
+                aria-label={selectionState === 'all' ? 'Deselect all documents' : 'Select all documents'}
+                title={selectionState === 'all' ? 'Deselect all on this page' : 'Select all on this page'}
+                disabled={!documents.some(doc => documentActionId(doc))}
+              />
+            </th>
+            {columns.map(col => {
+              const nested = isSubColumn(col)
+              const isMasked = maskedColumns.has(col)
+              const isFrozen = frozenColumns.has(col)
+              const frozenOffset = frozenColumnOffsets[col]
+              const depth = col.split('.').length
+              const canExpand = !isMasked && !isColumnExpanded(col) && profiles.get(col)!.expandable &&
+                depth <= 3 && (nested || depth === 1)
+              const type = profiles.get(col)!.type
+              const Icon = isNumeric(type) ? Hash : columnIcons[type] || Layers
+              return (
                 <th
                   key={col}
                   scope="col"
-                  className={`px-3 py-2 text-left font-medium text-text-secondary border-b border-border whitespace-nowrap relative group bg-surface-hover cursor-grab ${isSub ? 'bg-surface/30' : ''} ${isFrozen ? 'sticky z-30' : ''} ${isFrozen ? 'border-r-2 border-r-border-light' : ''} ${dragColumn === col ? 'opacity-50' : ''} ${dropTarget === col ? 'border-l-2 border-l-primary' : ''}`}
-                  style={{
-                    width: columnWidths[col] || getDefaultColumnWidth(col, documents),
-                    minWidth: 60,
-                    left: frozenOffset,
-                  }}
+                  className="query-column"
+                  data-frozen={frozenOffset !== undefined}
+                  data-drop={dropTarget === col}
+                  data-dragging={dragColumn === col}
+                  style={{ left: frozenOffset }}
                   draggable
-                  onDragStart={(e) => handleColumnDragStart(e, col)}
-                  onDragOver={(e) => handleColumnDragOver(e, col)}
-                  onDrop={(e) => handleColumnDrop(e, col)}
+                  onDragStart={e => handleColumnDragStart(e, col)}
+                  onDragOver={e => handleColumnDragOver(e, col)}
+                  onDrop={e => handleColumnDrop(e, col)}
                   onDragEnd={handleColumnDragEnd}
-                  onContextMenu={(e) => handleHeaderContextMenu(e, col)}
+                  onContextMenu={e => handleHeaderContextMenu(e, col)}
                 >
-                  <div className="flex items-center gap-1">
-                    {/* Collapse parent button for sub-columns */}
-                    {isSub && parentCol && (
-                      <button
-                        onClick={() => toggleColumnExpansion(parentCol)}
-                        className="icon-btn p-0.5 hover:bg-surface-hover rounded text-text-muted hover:text-text-secondary"
-                        title={`Collapse ${parentCol}`}
-                      >
-                        <CollapseIcon className="w-3 h-3" />
+                  <div className={`query-column-content${isNumeric(type) ? ' justify-end' : ''}`}>
+                    {nested && (
+                      <button className="query-column-toggle" onClick={() => toggleColumnExpansion(getParentColumn(col))}
+                        title={`Collapse ${getParentColumn(col)}`}>
+                        <ChevronDown size={14} />
                       </button>
                     )}
-                    {/* Masked column indicator */}
-                    {isMasked && (
-                      <span title="Column is masked">
-                        <MaskIcon className="w-3 h-3 text-warning" />
+                    {isMasked ? (
+                      <span className="text-warning" title="Column is masked"><LockKeyhole size={13} /></span>
+                    ) : isFrozen ? (
+                      <span title={frozenOffset === undefined ? 'Unpin other columns or widen the view to freeze this column' : 'Frozen column'}>
+                        <Pin size={13} />
                       </span>
+                    ) : <Icon size={13} className="text-text-muted" />}
+                    <span title={col} className={`truncate ${isMasked ? 'text-warning' : ''}`}>
+                      {nested ? '↳ ' + col.split('.').pop() : col || '""'}
+                    </span>
+                    {canExpand && (
+                      <button className="query-column-toggle" onClick={() => toggleColumnExpansion(col)} title={`Expand ${col}`}>
+                        <ChevronRight size={14} />
+                      </button>
                     )}
-                    {/* Column name */}
-                    <span className={`${isSub ? 'text-text-muted' : ''} ${isMasked ? 'text-warning/80' : ''}`}>{isSub ? `\u21B3 ${displayName}` : displayName}</span>
                     <button
                       type="button"
-                      className="ml-auto opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 icon-btn p-0.5 rounded hover:bg-surface-active"
+                      className="query-column-menu"
                       aria-label={`Column actions for ${col}`}
                       title={`Column actions for ${col}`}
-                      onClick={(e) => { e.stopPropagation(); openHeaderMenu(col, e.currentTarget) }}
+                      aria-haspopup="menu"
+                      aria-expanded={activeColumn === col}
+                      onClick={e => { e.stopPropagation(); openHeaderMenu(col, e.currentTarget) }}
                     >
-                      <span aria-hidden="true">⋮</span>
+                      <ChevronDown size={13} />
                     </button>
-                    {/* Expand button for expandable columns */}
-                    {canExpand && !isExpanded && (
-                      <button
-                        onClick={() => toggleColumnExpansion(col)}
-                        className="icon-btn p-0.5 hover:bg-surface-hover rounded text-text-muted hover:text-primary"
-                        title={`Expand ${col}`}
-                      >
-                        <ExpandIcon className="w-3 h-3" />
-                      </button>
-                    )}
                   </div>
-                  {/* Column resizer - 6px hit target with visible inner line */}
-                  <div
-                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize flex justify-center hover:bg-primary/30 group-hover:after:opacity-100 after:content-[''] after:w-0.5 after:h-full after:bg-text-dim after:opacity-0 after:transition-opacity hover:after:bg-primary hover:after:opacity-100"
-                    onMouseDown={(e) => handleResizeStart(e, col)}
-                  />
+                  <div className="query-column-resize" onMouseDown={e => handleResizeStart(e, col)} />
                 </th>
-                )
-              })}
-            </tr>
-          </thead>
-        </table>
-
-        {/* Virtual scrolling body */}
-        <div style={{ position: 'absolute', top: ROW_HEIGHT, left: 0, right: 0 }}>
-          <div style={{ transform: `translateY(${offsetY}px)` }}>
-            <table className="text-sm table-fixed" role="presentation" style={{ width: totalTableWidth }}>
-              {/* Colgroup to match header column widths */}
-              <colgroup>
-                <col style={{ width: 52 }} />
-                {columns.map(col => (
-                  <col key={col} style={{ width: columnWidths[col] || getDefaultColumnWidth(col, documents) }} />
-                ))}
-              </colgroup>
-              <tbody>
-                {visibleDocuments.map((doc, idx) => {
-                  const actualIndex = startIndex + idx
-                  const docId = getDocId(doc)
-                  const isSelected = docId !== null && selectedIds.has(docId)
-                  const isCompareSource = compareSourceDoc && getDocId(compareSourceDoc) === docId
+              )
+            })}
+            <th scope="col" className="query-row-menu" aria-label="Document actions" />
+          </tr>
+        </thead>
+        <tbody>
+          <tr aria-hidden="true"><td colSpan={columns.length + 2} style={{ height: startIndex * ROW_HEIGHT }} /></tr>
+          {visibleDocuments.map((doc, idx) => {
+            const actualIndex = startIndex + idx
+            const docId = documentActionId(doc)
+            const isSelected = docId !== null && selectedIds.has(docId)
+            const isCompareSource = doc === compareSourceDoc || Boolean(docId && docId === compareId)
+            return (
+              <tr
+                key={actualIndex}
+                className="query-result-row"
+                style={{ height: ROW_HEIGHT }}
+                data-result-row={actualIndex}
+                data-source={isCompareSource}
+                data-menu-open={contextMenu?.doc === doc}
+                aria-rowindex={actualIndex + 2}
+                aria-selected={isSelected}
+                onContextMenu={e => handleContextMenu(e, doc)}
+                onDoubleClick={() => { if (docId) onView?.(doc) }}
+                tabIndex={0}
+                onKeyDown={e => {
+                  if (e.target !== e.currentTarget) return
+                  switch (e.key) {
+                    case 'Enter': if (docId) onView?.(doc); break
+                    case ' ': if (docId) toggleSelection(docId); break
+                    case 'ArrowDown': focusRow(actualIndex + 1); break
+                    case 'ArrowUp': focusRow(actualIndex - 1); break
+                    case 'Home': focusRow(0); break
+                    case 'End': focusRow(documents.length - 1); break
+                    case 'ContextMenu': openDocumentMenu(doc, e.currentTarget); break
+                    default: return
+                  }
+                  e.preventDefault()
+                }}
+              >
+                <td className="query-row-check" onDoubleClick={e => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => docId && toggleSelection(docId)}
+                    disabled={!docId}
+                    title={!docId ? noIdReason : undefined}
+                    aria-label={`Select document ${!maskedId && docId ? docId : actualIndex + 1}`}
+                  />
+                </td>
+                {columns.map(col => {
+                  const value = readCell(doc, col, isSubColumn(col))
+                  const frozenOffset = frozenColumnOffsets[col]
                   return (
-                    <tr
-                      key={docId || actualIndex}
-                      className={`table-row group border-b border-surface ${
-                        isSelected
-                          ? 'row-selected'
-                          : isCompareSource
-                          ? 'row-compare-source'
-                          : ''
-                      }`}
-                      style={{ height: ROW_HEIGHT }}
-                      onContextMenu={(e) => handleContextMenu(e, doc)}
-                      onDoubleClick={() => { if (onView) onView(doc) }}
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          if (onView) onView(doc)
-                        } else if (e.key === ' ') {
-                          e.preventDefault()
-                          if (docId) toggleSelection(docId)
-                        } else if (e.key === 'ArrowDown') {
-                          e.preventDefault()
-                          const next = (e.currentTarget as HTMLElement).nextElementSibling as HTMLElement | null
-                          if (next) {
-                            next.focus()
-                            const container = containerRef.current
-                            if (container) {
-                              const rowBottom = (actualIndex + 3) * ROW_HEIGHT
-                              if (rowBottom > container.scrollTop + container.clientHeight) {
-                                container.scrollTop = rowBottom - container.clientHeight
-                              }
-                            }
-                          }
-                        } else if (e.key === 'ArrowUp') {
-                          e.preventDefault()
-                          const prev = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement | null
-                          if (prev) {
-                            prev.focus()
-                            const container = containerRef.current
-                            if (container) {
-                              const rowTop = actualIndex * ROW_HEIGHT
-                              if (rowTop < container.scrollTop + ROW_HEIGHT) {
-                                container.scrollTop = Math.max(0, rowTop - ROW_HEIGHT)
-                              }
-                            }
-                          }
-                        }
-                      }}
+                    <td
+                      key={col}
+                      data-frozen={frozenOffset !== undefined}
+                      style={{ left: frozenOffset }}
+                      onContextMenu={e => handleContextMenu(e, doc, col, value)}
                     >
-                      {/* Row checkbox */}
-                      <td
-                        className={`px-3 py-2 ${hasFrozenColumns ? 'sticky left-0 z-10 frozen-cell' : ''}`}
-                        style={{ width: 52, minWidth: 52 }}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          className="mr-1 opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 icon-btn p-0.5 rounded hover:bg-surface-active"
-                          aria-label={`Document actions for row ${actualIndex + 1}`}
-                          title="Document actions"
-                          onClick={(e) => openDocumentMenu(doc, e.currentTarget)}
-                        >
-                          <span aria-hidden="true">⋮</span>
-                        </button>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => docId && toggleSelection(docId)}
-                          disabled={!docId}
-                          aria-label={`Select document ${docId || actualIndex + 1}`}
-                        />
-                      </td>
-                      {columns.map(col => {
-                        const cellValue = getNestedValue(doc, col)
-                        const isSub = isSubColumn(col)
-                        const isFrozen = frozenColumns.has(col)
-                        const isMasked = maskedColumns.has(col)
-                        const frozenOffset = isFrozen ? frozenColumnOffsets[col] : undefined
-                        return (
-                        <td
-                          key={col}
-                          className={`px-3 py-2 whitespace-nowrap truncate cursor-context-menu text-text ${isSub && !isFrozen ? 'bg-surface/20' : ''} ${isFrozen ? 'sticky z-10 frozen-cell border-r-2 border-r-border-light' : ''}`}
-                          style={{
-                            width: columnWidths[col] || getDefaultColumnWidth(col, documents),
-                            maxWidth: columnWidths[col] || getDefaultColumnWidth(col, documents),
-                            left: frozenOffset,
-                          }}
-                          onContextMenu={(e) => handleContextMenu(e, doc, col, cellValue)}
-                        >
-                          {isMasked ? (
-                            <span className="text-text-dim select-none" title="Value is masked">{MASKED_VALUE_DISPLAY}</span>
-                          ) : (
-                            formatValue(cellValue)
-                          )}
-                        </td>
-                        )
-                      })}
-                    </tr>
+                      {maskedColumns.has(col)
+                        ? <span className="text-text-dim select-none" title="Value is masked">{MASKED_VALUE_DISPLAY}</span>
+                        : <CellContent value={value} arrayLimit={settings.ldhArrayDisplayLimit} />}
+                    </td>
                   )
                 })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+                <td className="query-row-menu" onDoubleClick={e => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Document actions for row ${actualIndex + 1}`}
+                    title="Document actions"
+                    aria-haspopup="menu"
+                    aria-expanded={contextMenu?.doc === doc}
+                    onClick={e => openDocumentMenu(doc, e.currentTarget)}
+                  >
+                    <Ellipsis size={16} />
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
+          <tr aria-hidden="true"><td colSpan={columns.length + 2} style={{ height: (documents.length - endIndex) * ROW_HEIGHT }} /></tr>
+        </tbody>
+      </table>
+      {columns.length === 0 && <p className="query-no-columns">Use Columns to show fields</p>}
 
-      {/* Context Menu */}
       {contextMenu && createPortal(
         <div
           ref={menuRef}
           role="menu"
           aria-label="Document actions"
-          className="fixed bg-surface border border-border rounded-lg shadow-xl py-1 z-50 min-w-[180px]"
+          className="popover-panel query-context-menu"
+          onKeyDown={navigateMenu}
           style={{
             left: documentMenuPlacement?.left ?? contextMenu.x,
             top: documentMenuPlacement?.top ?? contextMenu.y,
@@ -1185,267 +1071,135 @@ export default function TableView({
             overflowY: documentMenuPlacement?.maxHeight ? 'auto' : undefined,
           }}
         >
-          {/* Cell-specific copy option */}
-          {contextMenu.cellValue !== undefined && contextMenu.cellKey && (
-            <button
-              role="menuitem"
-              className={`context-menu-item w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${
-                copiedField === 'value' ? 'text-primary bg-primary/10' : 'text-text-light hover:bg-surface-hover'
-              }`}
-              onClick={handleCopyValue}
-              disabled={copiedField !== null}
-            >
-              {copiedField === 'value' ? (
-                <>
-                  <CheckIcon className="w-4 h-4 text-primary" />
-                  Copied!
-                </>
-              ) : (
-                <>
-                  <CopyIcon className="w-4 h-4 text-text-muted" />
-                  Copy "{contextMenu.cellKey}" value
-                </>
+          <div className="query-menu-label font-mono truncate" title={maskedId ? undefined : menuId ?? undefined}>
+            {!maskedId && menuId ? menuId : `Row ${contextMenu.rowNumber}`}
+          </div>
+          {contextMenu.cellKey !== null && (
+            <>
+              {contextMenu.cellValue !== undefined && (
+                <button role="menuitem" onClick={() => handleCopy('value')} disabled={!!copiedField}>
+                  {copiedField === 'value' ? <><Check size={15} />Copied!</> : (
+                    <><Copy size={15} /><span className="truncate">Copy "{contextMenu.cellKey}" value</span></>
+                  )}
+                </button>
               )}
-            </button>
+              <button
+                role="menuitem" disabled={!canFilter}
+                title={contextMenu.cellValue === undefined ? 'This field is missing' : queryActionsUnavailableReason}
+                onClick={() => {
+                  if (canFilter && contextMenu.cellKey !== null) onFilterByValue?.(contextMenu.cellKey, contextMenu.cellValue)
+                  setContextMenu(null)
+                }}
+              >
+                <Filter size={15} /> Filter by this value
+              </button>
+              <hr />
+            </>
           )}
-          {contextMenu.cellKey && (
-            <button
-              role="menuitem"
-              disabled={!onFilterByValue}
-              title={queryActionsUnavailableReason}
-              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
-              onClick={() => {
-                if (onFilterByValue && contextMenu.cellKey) onFilterByValue(contextMenu.cellKey, contextMenu.cellValue)
-                setContextMenu(null)
-              }}
-            >
-              Filter by this value
-            </button>
-          )}
-          {/* Document-level copy options */}
-          <button
-            role="menuitem"
-            className={`context-menu-item w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${
-              copiedField === 'json' ? 'text-primary bg-primary/10' : 'text-text-light hover:bg-surface-hover'
-            }`}
-            onClick={handleCopyDocumentJson}
-            disabled={copiedField !== null}
-          >
-            {copiedField === 'json' ? (
-              <>
-                <CheckIcon className="w-4 h-4 text-primary" />
-                Copied!
-              </>
-            ) : (
-              <>
-                <CopyIcon className="w-4 h-4 text-text-muted" />
-                Copy Document JSON
-              </>
-            )}
+          <button role="menuitem" onClick={handleView} disabled={!menuId || !onView} title={!menuId ? noIdReason : undefined}>
+            <Eye size={15} /> View Document
           </button>
-          {/* Separator */}
-          <div className="border-t border-border my-1" />
-          {/* Document comparison */}
-          {onCompareSource && !compareSourceDoc && (
-            <button
-              role="menuitem"
-              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-              onClick={() => {
-                onCompareSource(contextMenu.doc)
-                setContextMenu(null)
-              }}
-            >
-              <CompareIcon className="w-4 h-4 text-text-muted" />
-              Compare with...
+          {!readOnly && (
+            <button role="menuitem" onClick={handleEdit} disabled={!menuId || !onEdit} title={!menuId ? noIdReason : undefined}>
+              <Pencil size={15} /> Edit Document
             </button>
           )}
-          {onCompareTo && compareSourceDoc && getDocId(compareSourceDoc) !== getDocId(contextMenu.doc) && (
-            <button
-              role="menuitem"
-              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-              onClick={() => {
-                onCompareTo(contextMenu.doc)
-                setContextMenu(null)
-              }}
-            >
-              <CompareIcon className="w-4 h-4 text-text-muted" />
-              Compare to source
+          {onCompareSource && !compareSourceDoc && (
+            <button role="menuitem" onClick={() => { onCompareSource(contextMenu.doc); setContextMenu(null) }}>
+              <Columns2 size={15} /> Compare with...
+            </button>
+          )}
+          {onCompareTo && compareSourceDoc && !menuIsSource && (
+            <button role="menuitem" onClick={() => { onCompareTo(contextMenu.doc); setContextMenu(null) }}>
+              <Columns2 size={15} /> Compare to source
             </button>
           )}
           {compareSourceDoc && (
-            <button
-              role="menuitem"
-              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-muted hover:bg-surface-hover flex items-center gap-2"
-              onClick={() => {
-                onCompareSource?.(null)
-                setContextMenu(null)
-              }}
-            >
-              <CloseIcon className="w-4 h-4" />
-              Clear comparison source
+            <button role="menuitem" onClick={() => { onCompareSource?.(null); setContextMenu(null) }}>
+              <X size={15} /> Clear comparison source
             </button>
           )}
-          {(onCompareSource || onCompareTo) && <div className="border-t border-border my-1" />}
-          {/* Document actions */}
-          <button
-            role="menuitem"
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-            onClick={handleView}
-          >
-            <EyeIcon className="w-4 h-4 text-info" />
-            View Document
+          <hr />
+          <button role="menuitem" onClick={() => handleCopy('json')} disabled={!!copiedField}>
+            {copiedField === 'json' ? <><Check size={15} />Copied!</> : <><Copy size={15} /> Copy Document JSON</>}
           </button>
-          {!readOnly && (
-            <button
-              role="menuitem"
-              className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-              onClick={handleEdit}
-            >
-              <EditIcon className="w-4 h-4 text-text-muted" />
-              Edit Document
+          {contextMenu.doc._id !== undefined && (
+            <button role="menuitem" onClick={() => handleCopy('id')} disabled={!!copiedField}>
+              {copiedField === 'id' ? <><Check size={15} />Copied!</> : <><KeyRound size={15} /> Copy document ID</>}
             </button>
           )}
+          <hr />
           <button
-            role="menuitem"
-            className={`context-menu-item w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${readOnly ? 'text-text-dim cursor-not-allowed' : 'text-error hover:bg-surface-hover'}`}
+            role="menuitem" className="text-error"
+            disabled={readOnly || !onDelete || !menuId}
+            title={readOnly ? 'Read-only connection' : !menuId ? noIdReason : undefined}
             onClick={handleDelete}
-            disabled={readOnly}
           >
-            <TrashIcon className="w-4 h-4" />
-            Delete Document
+            <Trash2 size={15} /> Delete Document
           </button>
         </div>,
         document.body
       )}
 
-      {/* Header Context Menu (Column Freeze & Mask) */}
-      {headerContextMenu && createPortal(
+      {headerContextMenu && activeColumn !== undefined && createPortal(
         <div
           ref={headerMenuRef}
           role="menu"
           aria-label="Column actions"
-          className="fixed bg-surface border border-border rounded-lg shadow-xl py-1 z-50"
+          className="popover-panel query-context-menu"
+          onKeyDown={navigateMenu}
           style={{
             left: headerMenuPlacement?.left ?? headerContextMenu.x,
             top: headerMenuPlacement?.top ?? headerContextMenu.y,
-            width: 'max-content',
-            minWidth: 'min(180px, calc(100vw - 16px))',
-            maxWidth: 'calc(100vw - 16px)',
             maxHeight: headerMenuPlacement?.maxHeight,
             overflowY: headerMenuPlacement?.maxHeight !== undefined ? 'auto' : undefined,
           }}
         >
-          <button
-            role="menuitem"
-            disabled={!onSort}
-            title={queryActionsUnavailableReason}
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={() => { onSort?.(headerContextMenu.column, 1); setHeaderContextMenu(null) }}
-          >
-            Sort ascending
+          <div className="query-menu-label truncate" title={activeColumn}>{activeColumn || '""'}</div>
+          <button role="menuitem" disabled={!onSort} title={queryActionsUnavailableReason}
+            onClick={() => { onSort?.(activeColumn, 1); setHeaderContextMenu(null) }}>
+            <ArrowUpNarrowWide size={15} /> Sort ascending
           </button>
-          <button
-            role="menuitem"
-            disabled={!onSort}
-            title={queryActionsUnavailableReason}
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={() => { onSort?.(headerContextMenu.column, -1); setHeaderContextMenu(null) }}
-          >
-            Sort descending
+          <button role="menuitem" disabled={!onSort} title={queryActionsUnavailableReason}
+            onClick={() => { onSort?.(activeColumn, -1); setHeaderContextMenu(null) }}>
+            <ArrowDownWideNarrow size={15} /> Sort descending
           </button>
-          <div className="border-t border-border my-1" />
-          {/* Mask/Unmask Column */}
-          <button
-            role="menuitem"
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-            onClick={() => {
-              toggleMaskColumn(headerContextMenu.column)
+          <hr />
+          <button role="menuitem" onClick={() => { toggleMaskColumn(activeColumn); setHeaderContextMenu(null) }}>
+            {maskedColumns.has(activeColumn)
+              ? <><ShieldOff size={15} /> Unmask Column</>
+              : <><LockKeyhole size={15} /> Mask Column</>}
+          </button>
+          <button role="menuitem" onClick={() => { hideColumn(activeColumn); setHeaderContextMenu(null) }}>
+            <EyeOff size={15} /> Hide Column
+          </button>
+          <button role="menuitem" onClick={() => { toggleFreezeColumn(activeColumn); setHeaderContextMenu(null) }}>
+            {frozenColumns.has(activeColumn)
+              ? <><PinOff size={15} /> Unfreeze Column</>
+              : <><Pin size={15} /> Freeze Column</>}
+          </button>
+          {(frozenColumnsList.length > 1 || maskedColumns.size > 1) && <hr />}
+          {frozenColumnsList.length > 1 && (
+            <button role="menuitem" onClick={() => {
+              setFrozenColumns(new Set())
+              saveFrozenColumns(connectionId, database, collection, new Set())
               setHeaderContextMenu(null)
-            }}
-          >
-            {maskedColumns.has(headerContextMenu.column) ? (
-              <>
-                <UnmaskIcon className="w-4 h-4 text-text-muted" />
-                Unmask Column
-              </>
-            ) : (
-              <>
-                <MaskIcon className="w-4 h-4 text-text-muted" />
-                Mask Column
-              </>
-            )}
-          </button>
-          {/* Hide Column option */}
-          <button
-            role="menuitem"
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-            onClick={() => {
-              hideColumn(headerContextMenu.column)
+            }}>
+              <PinOff size={15} /> Unfreeze All Columns
+            </button>
+          )}
+          {maskedColumns.size > 1 && (
+            <button role="menuitem" onClick={() => {
+              setMaskedColumns(new Set())
+              saveMaskedColumns(connectionId, database, collection, new Set())
               setHeaderContextMenu(null)
-            }}
-          >
-            <EyeOffIcon className="w-4 h-4 text-text-muted" />
-            Hide Column
-          </button>
-          <div className="border-t border-border my-1" />
-          {/* Freeze/Unfreeze Column option */}
-          <button
-            role="menuitem"
-            className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-light hover:bg-surface-hover flex items-center gap-2"
-            onClick={() => {
-              toggleFreezeColumn(headerContextMenu.column)
-              setHeaderContextMenu(null)
-            }}
-          >
-            {frozenColumns.has(headerContextMenu.column) ? (
-              <>
-                <UnfreezeIcon className="w-4 h-4 text-text-muted" />
-                Unfreeze Column
-              </>
-            ) : (
-              <>
-                <FreezeIcon className="w-4 h-4 text-text-muted" />
-                Freeze Column
-              </>
-            )}
-          </button>
-          {(frozenColumnsList.length > 1 || maskedColumns.size > 1) && (
-            <>
-              <div className="border-t border-border my-1" />
-              {frozenColumnsList.length > 1 && (
-                <button
-                  role="menuitem"
-                  className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-muted hover:bg-surface-hover flex items-center gap-2"
-                  onClick={() => {
-                    setFrozenColumns(new Set())
-                    saveFrozenColumns(connectionId, database, collection, new Set())
-                    setHeaderContextMenu(null)
-                  }}
-                >
-                  <UnfreezeIcon className="w-4 h-4" />
-                  Unfreeze All Columns
-                </button>
-              )}
-              {maskedColumns.size > 1 && (
-                <button
-                  role="menuitem"
-                  className="context-menu-item w-full px-3 py-2 text-left text-sm text-text-muted hover:bg-surface-hover flex items-center gap-2"
-                  onClick={() => {
-                    setMaskedColumns(new Set())
-                    saveMaskedColumns(connectionId, database, collection, new Set())
-                    setHeaderContextMenu(null)
-                  }}
-                >
-                  <UnmaskIcon className="w-4 h-4" />
-                  Unmask All Columns
-                </button>
-              )}
-            </>
+            }}>
+              <ShieldOff size={15} /> Unmask All Columns
+            </button>
           )}
         </div>,
         document.body
       )}
-      </div>
     </div>
   )
 }

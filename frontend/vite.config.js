@@ -8,8 +8,9 @@ export default defineConfig({
   plugins: [
     react(),
     monacoEditor.default({
-      // Only include JSON language support (that's all we need for MongoDB documents)
-      languageWorkers: ['json'],
+      // Document editing uses JavaScript for BSON constructors, which shares
+      // the TypeScript worker. Queries and diffs also need the editor worker.
+      languageWorkers: ['editorWorkerService', 'json', 'typescript'],
       // Don't include other features we don't need
       customWorkers: [],
     }),
@@ -27,7 +28,6 @@ export default defineConfig({
       },
     },
   },
-  // Optimize Monaco - only include JSON language
   optimizeDeps: {
     include: ['monaco-editor'],
   },

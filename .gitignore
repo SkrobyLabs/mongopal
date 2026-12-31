@@ -49,6 +49,8 @@ vendor/
 # Test coverage
 coverage/
 *.coverprofile
+frontend/test-results/
+frontend/playwright-report/
 
 # Wails generated bindings (regenerated via `make generate`)
 frontend/bindings/

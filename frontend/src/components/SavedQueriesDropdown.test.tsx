@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SavedQueriesDropdown, { SavedQueriesDropdownProps, getSavedQueryEditorState } from './SavedQueriesDropdown'
 import { NotificationProvider } from './NotificationContext'
@@ -24,17 +24,36 @@ describe('SavedQueriesDropdown', () => {
     vi.mocked(window.go!.main!.App!.ListSavedQueries!).mockResolvedValue([])
   })
 
-  it('renders the Saved button', () => {
+  it('renders the Saved button', async () => {
     renderWithProvider(<SavedQueriesDropdown {...defaultProps} />)
-    expect(screen.getByRole('button')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Saved queries' })).toBeInTheDocument()
     expect(screen.getByText('Saved')).toBeInTheDocument()
   })
 
-  it('has bookmark icon', () => {
+  it('has bookmark icon', async () => {
     renderWithProvider(<SavedQueriesDropdown {...defaultProps} />)
     // Check SVG is present
-    const button = screen.getByRole('button')
+    const button = await screen.findByRole('button', { name: 'Saved queries' })
     expect(button.querySelector('svg')).toBeInTheDocument()
+  })
+
+  it('keeps the latest saved queries when the initial load returns after a refresh', async () => {
+    const user = userEvent.setup()
+    let finish!: (rows: SavedQuery[]) => void
+    const current: SavedQuery = {
+      id: 'current', name: 'Current query', connectionId: 'conn-123', database: 'testdb',
+      collection: 'users', query: '{}', createdAt: '', updatedAt: '',
+    }
+    vi.mocked(window.go!.main!.App!.ListSavedQueries!)
+      .mockReturnValueOnce(new Promise<SavedQuery[]>(resolve => { finish = resolve }))
+      .mockResolvedValueOnce([current])
+    renderWithProvider(<SavedQueriesDropdown {...defaultProps} />)
+
+    await user.click(screen.getByRole('button', { name: 'Saved queries' }))
+    expect(await screen.findByRole('button', { name: /^Current query/ })).toBeVisible()
+    await act(async () => { finish([]) })
+    expect(screen.getByRole('button', { name: /^Current query/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Saved 1 query' })).toBeVisible()
   })
 
   it('opens dropdown when clicked', async () => {
@@ -146,7 +165,10 @@ describe('SavedQueriesDropdown', () => {
     const user = userEvent.setup()
     renderWithProvider(<SavedQueriesDropdown {...defaultProps} onSelectQuery={onSelectQuery} />)
     await user.click(screen.getByRole('button'))
-    await user.click(await screen.findByRole('button', { name: 'Stored query' }))
+    const choice = await screen.findByRole('button', { name: /^Stored query/ })
+    expect(choice).toHaveTextContent(entry.mode === 'sql' ? 'SQL' : 'MongoDB')
+    expect(choice).toHaveTextContent('testdb.users')
+    await user.click(choice)
     expect(onSelectQuery).toHaveBeenCalledWith(saved)
     expect(getSavedQueryEditorState(onSelectQuery.mock.calls[0][0])).toEqual({ text: entry.expected ?? entry.query, mode: entry.mode })
     expect(window.go!.main!.App!.FindDocuments).not.toHaveBeenCalled()

@@ -1,9 +1,14 @@
-import { useState, useEffect, useCallback, useRef, ChangeEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, CircleAlert, Download, Eye, FileArchive, FileJson, FileSpreadsheet, FolderOpen, TriangleAlert } from 'lucide-react'
 import { EventsOn } from '../events'
-import { useNotification } from './NotificationContext'
-import { useExportQueue } from './contexts/ExportQueueContext'
-import ConfirmDialog from './ConfirmDialog'
+import type { DeletePolicy } from './DeleteConfirmation'
+import { ArchiveSelection } from './transfers/ArchiveSelection'
+import { ImportSummary } from './transfers/ImportSummary'
+import { ImportModeOptions, SelectActions, CollectionRow } from './transfers/TransferSelection'
+import { ProgressActions, TransferProgress } from './transfers/TransferProgress'
+import { CsvDelimiter, ImportSteps, ImportTarget, TransferConfirm, TransferDialog, TransferLoading, TransferMessage } from './transfers/TransferDialog'
+import { fileName, formatBytes, getImportOutcome, selectArchive, transferError } from './transfers/transferUtils'
+import { useImportTransfer } from './transfers/useImportTransfer'
 import type { ImportResult, JSONImportPreview, CSVImportPreview, CSVImportPreviewOptions, CSVImportOptions, ToolAvailability, MongorestoreOptions, ImportDirEntry, ArchivePreview } from '../types/wails.d'
 
 // Go bindings type
@@ -33,19 +38,10 @@ const getGo = (): GoApp | undefined => (window as { go?: { main?: { App?: GoApp 
 
 type Step = 'select' | 'configure' | 'bsonConfigure' | 'previewing' | 'preview' | 'importing' | 'done' | 'error'
 
-interface ProgressData {
-  current?: number
-  total?: number
-  collection?: string
-  phase?: string
-}
-
-interface ErrorInfo {
-  error: string
-  partialResult?: ImportResult
-}
-
 export interface ImportDialogProps {
+  protection?: DeletePolicy
+  readOnly?: boolean
+  connected?: boolean
   open: boolean
   connectionId: string
   connectionName: string
@@ -58,1331 +54,663 @@ export interface ImportDialogProps {
   onZipDetected?: (filePath: string) => void
 }
 
-// Format human-readable file size
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+interface ArchiveScan {
+  preview?: ArchivePreview
+  error?: string
 }
 
-function formatNumber(n: number): string {
-  return n.toLocaleString()
-}
-
-function getImportOutcome(result: ImportResult): 'success' | 'partial' | 'cancelled' {
-  if (result.cancelled) return 'cancelled'
-  if (result.errors.length > 0 || (result.documentsFailed || 0) > 0 || (result.documentsParseError || 0) > 0) return 'partial'
-  return 'success'
+function CsvSample({ preview, hasHeaders }: { preview: CSVImportPreview, hasHeaders: boolean }) {
+  const rows = preview.sampleRows ?? []
+  const data = (hasHeaders ? rows : [preview.headers, ...rows]).slice(0, 5)
+  const headers = hasHeaders ? preview.headers : preview.headers.map((_, index) => 'field_' + index)
+  const count = preview.totalRows + (hasHeaders ? 0 : 1)
+  return (
+    <div className="transfer-field">
+      <span>Preview ({data.length} of {count.toLocaleString()} rows)</span>
+      <div className="transfer-sample" role="region" aria-label="CSV preview" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>{headers.map((name, index) => <th key={index} title={name}>{name}</th>)}</tr>
+          </thead>
+          <tbody>
+            {data.map((row, i) => (
+              <tr key={i}>{row.map((value, j) => <td key={j} title={value}>{value}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {hasHeaders && new Set(headers).size !== headers.length && (
+        <TransferMessage tone="warning">Duplicate column names can overwrite earlier values in the same row.</TransferMessage>
+      )}
+    </div>
+  )
 }
 
 export default function ImportDialog({
-  open,
-  connectionId,
-  connectionName,
-  databaseName: initialDbName,
-  onClose,
-  onHide,
-  onShow,
-  onComplete,
-  onZipDetected,
+  open, connectionId, connectionName, databaseName, onClose, onHide, onShow, onComplete, onZipDetected,
+  readOnly = false, connected = true, protection,
 }: ImportDialogProps): React.JSX.Element | null {
-  const { notify } = useNotification()
-  const { trackImport, updateTrackedImport, completeTrackedImport } = useExportQueue()
-
+  const transfer = useImportTransfer()
   const [step, setStep] = useState<Step>('select')
-  const [filePath, setFilePath] = useState('')
-  const [fileFormat, setFileFormat] = useState<'json' | 'csv' | null>(null)
-  const [bsonAvailable, setBsonAvailable] = useState<boolean | null>(null)
-  const [bsonDrop, setBsonDrop] = useState(false)
-  const [bsonInputPath, setBsonInputPath] = useState('')
-  const [bsonDirEntries, setBsonDirEntries] = useState<ImportDirEntry[]>([])
-  const [bsonSelectedFiles, setBsonSelectedFiles] = useState<Set<string>>(new Set())
-  const [archivePreview, setArchivePreview] = useState<ArchivePreview | null>(null)
-  const [archivePreviewLoading, setArchivePreviewLoading] = useState(false)
-  const [dirArchivePreviews, setDirArchivePreviews] = useState<Record<string, ArchivePreview | 'loading' | 'error'>>({})
-  const [jsonPreview, setJsonPreview] = useState<JSONImportPreview | null>(null)
-  const [csvPreview, setCsvPreview] = useState<CSVImportPreview | null>(null)
-
-  // CSV-specific options
-  const [csvDelimiter, setCsvDelimiter] = useState('')
-  const [csvHasHeaders, setCsvHasHeaders] = useState(true)
-  const [csvTypeInference, setCsvTypeInference] = useState(true)
-
-  // Configure step state
+  const [path, setPath] = useState('')
+  const [json, setJson] = useState<JSONImportPreview>()
+  const [csv, setCsv] = useState<CSVImportPreview>()
+  const [hasHeaders, setHasHeaders] = useState(true)
+  const [inferTypes, setInferTypes] = useState(true)
+  const [tool, setTool] = useState<ToolAvailability | false>()
+  const [archives, setArchives] = useState<ImportDirEntry[]>([])
+  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set())
+  const [scans, setScans] = useState<Map<string, ArchiveScan>>(new Map())
+  const [bson, setBson] = useState(false)
+  const [selection, setSelection] = useState<Map<string, Set<string>>>(new Map())
   const [databases, setDatabases] = useState<string[]>([])
   const [collections, setCollections] = useState<string[]>([])
-  const [targetDb, setTargetDb] = useState(initialDbName || '')
-  const [targetColl, setTargetColl] = useState('')
+  const [db, setDb] = useState(databaseName || '')
+  const [collection, setCollection] = useState('')
   const [mode, setMode] = useState<'skip' | 'override'>('skip')
-  const [loadingDbs, setLoadingDbs] = useState(false)
+  const [preview, setPreview] = useState<ImportResult>()
+  const [confirming, setConfirming] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef(0)
+  const dryRun = useRef(0)
+  const [checking, setChecking] = useState(false)
+  const cancelled = useRef(false)
+  const blocked = readOnly || !connected
+  const dropping = mode === 'override'
+  const target = bson ? connectionName : db + '.' + collection
+  const action = dropping ? 'Drop & replace' : bson ? 'Restore' : 'Keep existing'
+  const names = Array.from(selection).flatMap(([dbName, collections]) => Array.from(collections, name => dbName + '.' + name))
+  const archiveFiles = useMemo(() => [...selectedFiles], [selectedFiles])
+  const allScanned = archiveFiles.length > 0 && archiveFiles.every(name => scans.get(name)?.preview)
+  const archiveTree = useMemo(() => {
+    const tree = new Map<string, Map<string, number>>()
+    for (const name of archiveFiles) {
+      for (const database of scans.get(name)?.preview?.databases ?? []) {
+        const contents = tree.get(database.name) || new Map<string, number>()
+        for (const coll of database.collections ?? []) {
+          contents.set(coll.name, (contents.get(coll.name) ?? 0) + coll.documents)
+        }
+        tree.set(database.name, contents)
+      }
+    }
+    return [...tree].map(([name, contents]) => ({
+      name, collections: [...contents].map(([name, documents]) => ({ name, documents })),
+    }))
+  }, [archiveFiles, scans])
 
-  // Import progress state
-  const [progress, setProgress] = useState<ProgressData | null>(null)
-  const [paused, setPaused] = useState(false)
-  const [dryRunResult, setDryRunResult] = useState<ImportResult | null>(null)
-  const [result, setResult] = useState<ImportResult | null>(null)
-  const [errorInfo, setErrorInfo] = useState<ErrorInfo | null>(null)
-  const [showOverrideConfirm, setShowOverrideConfirm] = useState(false)
-  const [showBsonDropConfirm, setShowBsonDropConfirm] = useState(false)
-  const [fileLoading, setFileLoading] = useState(false)
-  const importIdRef = useRef<string | null>(null)
-  const preserveOnReopenRef = useRef(false)
-
-  // BSON tree selection state (db → selected collections)
-  const [bsonSelection, setBsonSelection] = useState<Map<string, Set<string>>>(new Map())
-  const [bsonExpanded, setBsonExpanded] = useState<Set<string>>(new Set())
-
-  // Reset state when dialog opens
   useEffect(() => {
-    if (!open) {
-      preserveOnReopenRef.current = step === 'importing' || step === 'done' || step === 'error'
-      return
+    let current = true
+    const invalidateRequests = () => {
+      request.current++
+      dryRun.current++
     }
-
-    if (preserveOnReopenRef.current) {
-      preserveOnReopenRef.current = false
-      return
-    }
-
-    setStep('select')
-    setFilePath('')
-    setFileFormat(null)
-    setJsonPreview(null)
-    setCsvPreview(null)
-    setCsvDelimiter('')
-    setCsvHasHeaders(true)
-    setCsvTypeInference(true)
-    setTargetDb(initialDbName || '')
-    setTargetColl('')
-    setMode('skip')
-    setProgress(null)
-    setPaused(false)
-    setDryRunResult(null)
-    setResult(null)
-    setErrorInfo(null)
-    setBsonDrop(false)
-    setBsonInputPath('')
-    setBsonDirEntries([])
-    setBsonSelectedFiles(new Set())
-    setArchivePreview(null)
-    setArchivePreviewLoading(false)
-    setDirArchivePreviews({})
-    setFileLoading(false)
-    setShowBsonDropConfirm(false)
-    setBsonSelection(new Map())
-    setBsonExpanded(new Set())
-
-    // Check BSON availability
-    const check = async (): Promise<void> => {
+    const check = async () => {
       try {
         const result = await getGo()?.CheckToolAvailability?.()
-        setBsonAvailable(result?.mongorestore ?? false)
+        if (current) setTool(result?.mongorestore ? result : false)
       } catch {
-        setBsonAvailable(false)
+        if (current) setTool(false)
       }
     }
-    check()
-  }, [open, initialDbName])
-
-  // Load databases list
-  useEffect(() => {
-    if (!open || step !== 'configure') return
-    const loadDatabases = async (): Promise<void> => {
-      setLoadingDbs(true)
-      try {
-        const dbs = await getGo()?.ListDatabases?.(connectionId)
-        if (dbs) {
-          setDatabases(dbs.map(d => d.name).filter(n => n !== 'admin' && n !== 'local' && n !== 'config'))
-        }
-      } catch (err) {
-        console.error('Failed to load databases:', err)
-      } finally {
-        setLoadingDbs(false)
-      }
+    void check()
+    return () => {
+      current = false
+      invalidateRequests()
     }
-    loadDatabases()
-  }, [open, step, connectionId])
+  }, [])
 
-  // Load collections when db changes
   useEffect(() => {
-    if (!targetDb || step !== 'configure') return
-    const loadCollections = async (): Promise<void> => {
-      try {
-        const colls = await getGo()?.ListCollections?.(connectionId, targetDb)
-        if (colls) {
-          setCollections(colls.map(c => c.name))
-        }
-      } catch {
-        setCollections([])
-      }
+    if (blocked) setConfirming(false)
+  }, [blocked])
+
+  useEffect(() => {
+    if (!open || step !== 'configure' || !connected) return
+    let current = true
+    getGo()?.ListDatabases?.(connectionId).then(result => {
+      if (current) setDatabases((result ?? []).map(item => item.name).filter(name => !['admin', 'local', 'config'].includes(name)))
+    }).catch(() => { if (current) setDatabases([]) })
+    return () => { current = false }
+  }, [open, connected, step, connectionId])
+
+  useEffect(() => {
+    if (!open || step !== 'configure' || !connected || !db) return
+    let current = true
+    getGo()?.ListCollections?.(connectionId, db).then(result => {
+      if (current) setCollections((result ?? []).map(item => item.name))
+    }).catch(() => { if (current) setCollections([]) })
+    return () => { current = false }
+  }, [open, connected, step, connectionId, db])
+
+  useEffect(() => {
+    if (!open || confirming || step === 'importing' || step === 'previewing' || loading) return
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (step === 'done' || step === 'error') (onHide ?? onClose)()
+      else onClose()
     }
-    loadCollections()
-  }, [targetDb, step, connectionId])
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [open, step, confirming, loading, onClose, onHide])
 
-  // Listen for import progress events
   useEffect(() => {
-    const unsub = EventsOn('import:progress', (data: ProgressData) => {
-      setProgress(data)
-      if (importIdRef.current) {
-        const pct = data.total && data.total > 0 ? Math.round(((data.current || 0) / data.total) * 100) : 0
-        updateTrackedImport(importIdRef.current, {
-          progress: pct,
-          currentItem: data.collection || null,
-          processedDocs: data.current || 0,
-          totalDocs: data.total || 0,
-          phase: data.phase === 'importing' ? 'importing' : 'starting',
-        })
-      }
+    const unsubscribe = EventsOn('import:cancelled', () => {
+      if (transfer.active.current) cancelled.current = true
     })
-    return () => { if (unsub) unsub() }
-  }, [open, updateTrackedImport])
+    return () => unsubscribe?.()
+  }, [transfer.active])
 
-  // Handle Escape key
-  useEffect(() => {
-    if (!open) return
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (showOverrideConfirm || showBsonDropConfirm) return // Let ConfirmDialog handle its own Escape
-        if (step === 'importing' || step === 'previewing') return // Don't close during import or dry-run
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, step, showOverrideConfirm, showBsonDropConfirm, onClose])
-
-  // File selection with native dialog
-  const handleSelectFile = useCallback(async (): Promise<void> => {
-    setFileLoading(true)
+  const scan = async (name: string, fullPath: string, token: number) => {
+    let result: ArchiveScan
     try {
-      // Use Go binding for file dialog
-      const selected = await getGo()?.GetImportFilePath?.()
-      if (!selected) return
+      const preview = await getGo()?.PreviewArchive?.(connectionId, fullPath)
+      if (!preview?.databases?.some(database => database.collections?.length)) {
+        throw new Error('No collections found in this archive.')
+      }
+      result = { preview }
+    } catch (err) {
+      result = { error: transferError(err) }
+    }
+    if (request.current === token) setScans(previous => new Map(previous).set(name, result))
+  }
 
-      setFilePath(selected)
-      setBsonDirEntries([])
-      setBsonSelectedFiles(new Set())
-      setDirArchivePreviews({})
-
-      // Detect format
-      const format = await getGo()?.DetectFileFormat?.(selected)
-      if (!format) return
-
+  const choose = async (folder = false) => {
+    if (loading || blocked) return
+    setLoading(true)
+    setError('')
+    try {
+      const go = getGo()
+      const previous = request.current
+      const file = folder ? await go?.GetBSONImportDirPath?.() : await go?.GetImportFilePath?.()
+      if (!file || previous !== request.current) return
+      const token = ++request.current
+      setPath(file)
+      setJson(undefined)
+      setCsv(undefined)
+      setBson(false)
+      setHasHeaders(true)
+      setInferTypes(true)
+      setArchives([])
+      setScans(new Map())
+      setSelectedFiles(new Set())
+      setSelection(new Map())
+      setMode('skip')
+      setPreview(undefined)
+      const format = folder ? 'archive' : await go?.DetectFileFormat?.(file)
+      if (token !== request.current) return
       if (format === 'zip') {
-        // Delegate to existing ZIP import modal
+        if (!onZipDetected) throw new Error('ZIP import unavailable')
         onClose()
-        onZipDetected?.(selected)
-        return
-      }
-
-      if (format === 'archive') {
-        if (bsonAvailable === false) {
-          notify.error('mongorestore is required to import .archive files. Install MongoDB Database Tools to use this feature.')
-          return
-        }
-        if (bsonAvailable === null) {
-          notify.error('Still checking for mongorestore availability. Please try again in a moment.')
-          return
-        }
-        // Route .archive files to mongorestore
-        setBsonInputPath(selected)
-        // Load archive preview in background
-        setArchivePreviewLoading(true)
-        setArchivePreview(null)
-        getGo()?.PreviewArchive?.(connectionId, selected)
-          .then(preview => { if (preview) setArchivePreview(preview) })
-          .catch(err => { console.error('Archive preview failed:', err) })
-          .finally(() => setArchivePreviewLoading(false))
-        return
-      }
-
-      if (format === 'ndjson' || format === 'jsonarray') {
-        // Preview JSON file
-        const preview = await getGo()?.PreviewJSONFile?.(selected)
-        if (preview) {
-          setFileFormat('json')
-          setJsonPreview(preview)
-          setStep('configure')
-        }
-      } else if (format === 'csv') {
-        // Preview CSV file
-        const preview = await getGo()?.PreviewCSVFile?.({ filePath: selected, maxRows: 10 })
-        if (preview) {
-          setFileFormat('csv')
-          setCsvPreview(preview)
-          setCsvDelimiter(preview.delimiter)
-          setStep('configure')
-        }
-      } else {
-        notify.error('Unsupported file format')
-      }
-    } catch (err) {
-      notify.error(`Failed to open file: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setFileLoading(false)
-    }
-  }, [onClose, onZipDetected, notify, bsonAvailable])
-
-  // Dry-run preview
-  const handlePreview = useCallback(async (): Promise<void> => {
-    if (!targetDb || !targetColl) return
-    setStep('previewing')
-
-    try {
-      let result: ImportResult | undefined
-      if (fileFormat === 'csv') {
-        result = await getGo()?.DryRunImportCSV?.(connectionId, targetDb, targetColl, {
-          filePath,
-          delimiter: csvDelimiter,
-          hasHeaders: csvHasHeaders,
-          typeInference: csvTypeInference,
-          mode,
-        })
-      } else {
-        result = await getGo()?.DryRunImportJSON?.(connectionId, targetDb, targetColl, {
-          filePath,
-          mode,
-        })
-      }
-      if (result) {
-        setDryRunResult(result)
-        setStep('preview')
-      }
-    } catch (err) {
-      setErrorInfo({ error: err instanceof Error ? err.message : String(err) })
-      setStep('error')
-    }
-  }, [connectionId, targetDb, targetColl, filePath, mode, fileFormat, csvDelimiter, csvHasHeaders, csvTypeInference])
-
-  // Start import
-  const startImport = useCallback(async (): Promise<void> => {
-    setStep('importing')
-    setProgress(null)
-    setPaused(false)
-
-    const formatLabel = fileFormat === 'csv' ? 'CSV' : 'JSON'
-    const label = `${targetColl} (${formatLabel})`
-    const importId = trackImport(connectionId, targetDb, [targetColl], label, onShow)
-    importIdRef.current = importId
-
-    try {
-      let result: ImportResult | undefined
-      if (fileFormat === 'csv') {
-        result = await getGo()?.ImportCSV?.(connectionId, targetDb, targetColl, {
-          filePath,
-          delimiter: csvDelimiter,
-          hasHeaders: csvHasHeaders,
-          typeInference: csvTypeInference,
-          mode,
-        })
-      } else {
-        result = await getGo()?.ImportJSON?.(connectionId, targetDb, targetColl, {
-          filePath,
-          mode,
-        })
-      }
-      if (result) {
-        setResult(result)
-        setStep('done')
-        completeTrackedImport(importId, getImportOutcome(result))
-        onComplete?.()
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      if (errMsg.toLowerCase().includes('cancel')) {
-        setResult({ databases: [], documentsInserted: 0, documentsSkipped: 0, errors: ['Import was cancelled'], cancelled: true })
-        setStep('done')
-      } else {
-        setErrorInfo({ error: errMsg })
-        setStep('error')
-      }
-      completeTrackedImport(importId, errMsg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed')
-    }
-  }, [connectionId, targetDb, targetColl, filePath, mode, fileFormat, csvDelimiter, csvHasHeaders, csvTypeInference, trackImport, completeTrackedImport, onShow, onComplete])
-
-  // --- BSON tree helpers ---
-
-  // Build combined tree from all selected archive previews (or single archive)
-  const getCombinedBsonTree = useCallback((): ArchivePreview => {
-    const dbMap = new Map<string, Map<string, number>>() // db → (coll → docCount)
-    const dbOrder: string[] = []
-
-    const addPreview = (preview: ArchivePreview): void => {
-      for (const db of preview.databases) {
-        if (!dbMap.has(db.name)) {
-          dbMap.set(db.name, new Map())
-          dbOrder.push(db.name)
-        }
-        const collMap = dbMap.get(db.name)!
-        for (const coll of db.collections) {
-          if (!collMap.has(coll.name)) {
-            collMap.set(coll.name, coll.documents)
+        onZipDetected(file)
+      } else if (format === 'archive') {
+        if (!tool) throw new Error(tool === false
+          ? 'Install MongoDB Database Tools to use mongorestore with .archive files.'
+          : 'Still checking for mongorestore. Please try again in a moment.')
+        if (folder) {
+          const entries = (await go?.ScanImportDir?.(file) ?? []).filter(item => item.name.endsWith('.archive'))
+          if (!entries.length) throw new Error('No .archive files found. Choose a folder containing mongodump archives.')
+          setBson(true)
+          setArchives(entries)
+          setSelectedFiles(new Set(entries.map(item => item.name)))
+          const base = file.replace(/[\\/]$/, '')
+          // Each preview launches mongorestore. Keep a large folder from starting
+          // one process per file and stop scheduling work after changing sources.
+          let index = 0
+          const scanNext = async () => {
+            while (token === request.current && index < entries.length) {
+              const { name } = entries[index++]
+              await scan(name, base + '/' + name, token)
+            }
           }
+          for (let worker = 0; worker < Math.min(2, entries.length); worker++) void scanNext()
+        } else {
+          setBson(true)
+          setSelectedFiles(new Set([file]))
+          void scan(file, file, token)
         }
-      }
-    }
-
-    // Single archive
-    if (bsonDirEntries.length === 0 && archivePreview) {
-      addPreview(archivePreview)
-    }
-
-    // Directory: aggregate from selected files
-    for (const fileName of bsonSelectedFiles) {
-      const preview = dirArchivePreviews[fileName]
-      if (preview && preview !== 'loading' && preview !== 'error') {
-        addPreview(preview)
-      }
-    }
-
-    return {
-      databases: dbOrder.map(dbName => ({
-        name: dbName,
-        collections: [...dbMap.get(dbName)!.entries()].map(([name, documents]) => ({ name, documents })),
-      })),
-    }
-  }, [archivePreview, bsonDirEntries, bsonSelectedFiles, dirArchivePreviews])
-
-  const getBsonDbCheckboxState = (tree: ArchivePreview, dbName: string): 'checked' | 'unchecked' | 'indeterminate' => {
-    const colls = bsonSelection.get(dbName)
-    if (!colls || colls.size === 0) return 'unchecked'
-    const dbPreview = tree.databases.find(db => db.name === dbName)
-    if (!dbPreview) return 'unchecked'
-    if (colls.size === dbPreview.collections.length) return 'checked'
-    return 'indeterminate'
-  }
-
-  const toggleBsonDatabase = (tree: ArchivePreview, dbName: string): void => {
-    const dbPreview = tree.databases.find(db => db.name === dbName)
-    if (!dbPreview) return
-    setBsonSelection(prev => {
-      const next = new Map(prev)
-      const state = getBsonDbCheckboxState(tree, dbName)
-      if (state === 'checked') {
-        next.delete(dbName)
-      } else {
-        next.set(dbName, new Set(dbPreview.collections.map(c => c.name)))
-      }
-      return next
-    })
-  }
-
-  const toggleBsonCollection = (dbName: string, collName: string): void => {
-    setBsonSelection(prev => {
-      const next = new Map(prev)
-      const colls = new Set(next.get(dbName) || [])
-      if (colls.has(collName)) {
-        colls.delete(collName)
-        if (colls.size === 0) next.delete(dbName)
-        else next.set(dbName, colls)
-      } else {
-        colls.add(collName)
-        next.set(dbName, colls)
-      }
-      return next
-    })
-  }
-
-  const bsonSelectAll = (tree: ArchivePreview): void => {
-    const sel = new Map<string, Set<string>>()
-    for (const db of tree.databases) {
-      sel.set(db.name, new Set(db.collections.map(c => c.name)))
-    }
-    setBsonSelection(sel)
-  }
-
-  const bsonDeselectAll = (): void => {
-    setBsonSelection(new Map())
-  }
-
-  const bsonSelectedCollectionCount = (): number => {
-    let count = 0
-    for (const colls of bsonSelection.values()) count += colls.size
-    return count
-  }
-
-  const bsonSelectedDatabaseCount = (): number => bsonSelection.size
-
-  // Check if all databases and collections are selected (no nsInclude needed)
-  const isBsonAllSelected = (tree: ArchivePreview): boolean => {
-    if (tree.databases.length === 0) return true
-    if (bsonSelection.size !== tree.databases.length) return false
-    for (const db of tree.databases) {
-      const sel = bsonSelection.get(db.name)
-      if (!sel || sel.size !== db.collections.length) return false
-    }
-    return true
-  }
-
-  // Navigate to bsonConfigure step, initializing selection from tree
-  const goToBsonConfigure = useCallback((): void => {
-    const tree = getCombinedBsonTree()
-    // Pre-select everything
-    const sel = new Map<string, Set<string>>()
-    for (const db of tree.databases) {
-      sel.set(db.name, new Set(db.collections.map(c => c.name)))
-    }
-    setBsonSelection(sel)
-    setBsonExpanded(new Set())
-    setStep('bsonConfigure')
-  }, [getCombinedBsonTree])
-
-  // Start BSON import (mongorestore)
-  const startBSONImport = useCallback(async (): Promise<void> => {
-    if (!bsonInputPath) return
-    setStep('importing')
-    setProgress(null)
-    setPaused(false)
-
-    const label = `mongorestore (${connectionName})`
-    const importId = trackImport(connectionId, '', null, label, onShow)
-    importIdRef.current = importId
-
-    // Compute nsInclude from selection (only if partial selection)
-    const tree = getCombinedBsonTree()
-    const allSelected = isBsonAllSelected(tree)
-    const nsInclude: string[] = []
-    if (!allSelected) {
-      for (const [db, colls] of bsonSelection) {
-        for (const coll of colls) {
-          nsInclude.push(`${db}.${coll}`)
-        }
-      }
-    }
-
-    const opts: MongorestoreOptions = {
-      inputPath: bsonInputPath,
-      drop: bsonDrop,
-      ...(bsonSelectedFiles.size > 0 ? { files: [...bsonSelectedFiles] } : {}),
-      ...(nsInclude.length > 0 ? { nsInclude } : {}),
-    }
-
-    try {
-      const result = await getGo()?.ImportWithMongorestore?.(connectionId, opts)
-      if (result) {
-        setResult(result)
-        setStep('done')
-        completeTrackedImport(importId, getImportOutcome(result))
-        onComplete?.()
-      }
+      } else if (format === 'ndjson' || format === 'jsonarray') {
+        const preview = await go?.PreviewJSONFile?.(file)
+        if (!preview) throw new Error('No JSON preview returned')
+        setJson(preview)
+        setStep('configure')
+      } else if (format === 'csv') {
+        const preview = await go?.PreviewCSVFile?.({ filePath: file, maxRows: 10 })
+        if (!preview) throw new Error('No CSV preview returned')
+        setCsv(preview)
+        setStep('configure')
+      } else throw new Error('Unsupported file format')
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      if (errMsg.toLowerCase().includes('cancel')) {
-        setResult({ databases: [], documentsInserted: 0, documentsSkipped: 0, errors: ['Import was cancelled'], cancelled: true })
-        setStep('done')
-      } else {
-        setErrorInfo({ error: errMsg })
-        setStep('error')
-      }
-      completeTrackedImport(importId, errMsg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed')
+      setError(transferError(err))
+    } finally {
+      setLoading(false)
     }
-  }, [connectionId, connectionName, bsonInputPath, bsonDrop, bsonSelectedFiles, bsonSelection, getCombinedBsonTree, trackImport, completeTrackedImport, onShow, onComplete])
+  }
 
-  const togglePause = useCallback((): void => {
-    if (paused) {
-      getGo()?.ResumeImport?.()
-      setPaused(false)
-    } else {
-      getGo()?.PauseImport?.()
-      setPaused(true)
+  const changeDelimiter = async (delimiter: string) => {
+    const token = ++request.current
+    setLoading(true)
+    setError('')
+    try {
+      const preview = await getGo()?.PreviewCSVFile?.({ filePath: path, delimiter, maxRows: 10 })
+      if (!preview) throw new Error('No CSV preview returned')
+      if (token === request.current) setCsv({ ...preview, delimiter })
+    } catch (err) {
+      setError(transferError(err))
+    } finally {
+      if (token === request.current) setLoading(false)
     }
-  }, [paused])
+  }
 
-  const getProgressPercent = (): number => {
-    if (!progress?.total || progress.total === 0) return 0
-    return Math.min(100, Math.round(((progress.current || 0) / progress.total) * 100))
+  const runFileImport = async (dry: boolean) => {
+    const go = getGo()
+    if (csv) {
+      const run = dry ? go?.DryRunImportCSV : go?.ImportCSV
+      if (!run) throw new Error('CSV import unavailable')
+      return run(connectionId, db, collection, {
+        filePath: path, delimiter: csv.delimiter, hasHeaders, typeInference: inferTypes, mode,
+      })
+    }
+    const run = dry ? go?.DryRunImportJSON : go?.ImportJSON
+    if (!run) throw new Error('JSON import unavailable')
+    return run(connectionId, db, collection, { filePath: path, mode })
+  }
+
+  const previewChanges = async () => {
+    if (blocked || !db || !collection || checking || loading) return
+    const token = ++dryRun.current
+    setChecking(true)
+    setStep('previewing')
+    setError('')
+    try {
+      const result = await runFileImport(true)
+      if (dryRun.current !== token) return
+      if (!result) throw new Error('No preview returned')
+      setPreview(result)
+      setStep('preview')
+    } catch (err) {
+      if (dryRun.current !== token) return
+      setError(transferError(err))
+      setStep('configure')
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const cancelPreview = () => {
+    dryRun.current++
+    setStep('configure')
+    getGo()?.CancelImport?.()
+  }
+
+  const restore = async () => {
+    const run = getGo()?.ImportWithMongorestore
+    if (!run) throw new Error('mongorestore unavailable')
+    const all = archiveTree.every(item => selection.get(item.name)?.size === item.collections.length)
+    return run(connectionId, {
+      inputPath: path, drop: dropping,
+      ...(archives.length && { files: archiveFiles }),
+      // Limit destructive restores to the exact namespaces the user reviewed.
+      ...((dropping || !all) && { nsInclude: names }),
+    })
+  }
+
+  const execute = async () => {
+    if (blocked || !path || (bson ? !allScanned || !names.length : !preview || !db || !collection)) return
+    const id = transfer.start({
+      connectionId, database: bson ? connectionName : db,
+      items: bson ? null : [collection],
+      label: bson ? 'mongorestore (' + connectionName + ')' : collection + (csv ? ' (CSV)' : ' (JSON)'),
+      onShow, supportsPause: !bson,
+      report: { connection: connectionName, source: path, target, action },
+    })
+    if (!id) return
+    setConfirming(false)
+    setStep('importing')
+    cancelled.current = false
+    try {
+      const result = bson ? await restore() : await runFileImport(false)
+      if (!result) throw new Error('The import finished without a result. Check the target before retrying.')
+      const outcome = cancelled.current ? 'cancelled' : getImportOutcome(result)
+      transfer.finish(outcome, result)
+      setStep('done')
+      onComplete?.()
+    } catch (err) {
+      const message = transferError(err)
+      const failure = (err as { cause?: { importFailure?: { partialResult?: ImportResult } } } | null)?.cause?.importFailure
+      const partial = failure?.partialResult
+      const aborted = cancelled.current || partial?.cancelled || (!failure && /cancel/i.test(message))
+      const outcome = aborted ? 'cancelled' : partial?.documentsInserted ? 'partial' : 'failed'
+      const diagnosed = partial?.errors?.some(error => transferError(error) === message)
+      transfer.finish(outcome, partial, aborted || diagnosed ? undefined : message)
+      setStep(outcome === 'failed' ? 'error' : 'done')
+      if (partial?.documentsInserted) onComplete?.()
+    }
   }
 
   if (!open) return null
+  const back = () => {
+    if (step !== 'preview') setMode('skip')
+    setPreview(undefined)
+    setError('')
+    setStep(step === 'preview' ? 'configure' : 'select')
+  }
+  const hide = onHide ?? onClose
+  const running = step === 'importing'
+  const summary = step === 'done' || step === 'error'
+  const close = running ? (transfer.paused ? undefined : onHide) : step === 'previewing' ? undefined : summary ? hide : onClose
+  const title = {
+    select: 'Import',
+    configure: csv ? 'Import CSV' : 'Import JSON',
+    bsonConfigure: 'Restore BSON',
+    previewing: 'Import preview',
+    preview: 'Import preview',
+    importing: 'Import progress',
+    done: 'Import results',
+    error: 'Import results',
+  }[step]
+  const failed = transfer.report?.outcome === 'failed'
+  const warning = transfer.report?.outcome === 'partial' || transfer.report?.outcome === 'cancelled'
+  const icon = summary ? (failed ? CircleAlert : warning ? TriangleAlert : Check)
+    : step === 'previewing' || step === 'preview' ? Eye : Download
+  const config = step === 'configure' || step === 'bsonConfigure'
+  const selectedCount = archiveFiles.length
+  const showImport = step === 'preview' || step === 'bsonConfigure'
+  const showTarget = !running && !summary
+  const sourceConnection = step === 'select' && !bson && databaseName ? connectionName + ' / ' + databaseName : connectionName
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60]">
-      <div role="dialog" aria-modal="true" className="bg-surface-secondary text-text border border-border rounded-lg w-[520px] max-h-[80vh] shadow-xl flex flex-col">
-        {/* Header */}
-        <div className="px-4 py-3 border-b border-border shrink-0">
-          <h2 className="text-lg font-medium text-text">Import</h2>
-          <p className="text-xs text-text-dim mt-0.5 truncate">{connectionName}{targetDb ? ` / ${targetDb}` : ''}</p>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto">
-          {/* Step: Select file */}
-          {step === 'select' && (
-            <div className="p-6 flex flex-col items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-surface flex items-center justify-center">
-                <svg className="w-8 h-8 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
-              </div>
-              <div className="text-center">
-                <p className="text-sm text-text-light mb-1">Select a file to import</p>
-                <p className="text-xs text-text-muted">Supports JSON, NDJSON, CSV, ZIP, and .archive files</p>
-              </div>
-              <button
-                className="btn btn-primary"
-                onClick={handleSelectFile}
-                disabled={fileLoading}
-              >
-                {fileLoading ? 'Loading...' : 'Choose File...'}
-              </button>
-
-              {bsonAvailable && (
-                <>
-                  <div className="w-full flex items-center gap-3 mt-2">
-                    <div className="flex-1 border-t border-border" />
-                    <span className="text-xs text-text-dim">or import a folder with mongorestore</span>
-                    <div className="flex-1 border-t border-border" />
-                  </div>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={async () => {
-                      try {
-                        const path = await getGo()?.GetBSONImportDirPath?.()
-                        if (!path) return
-                        setBsonInputPath(path)
-                        setDirArchivePreviews({})
-                        // Scan directory contents
-                        const entries = await getGo()?.ScanImportDir?.(path)
-                        if (entries && entries.length > 0) {
-                          setBsonDirEntries(entries)
-                          // Pre-select all .archive files
-                          const archiveNames = entries.filter(e => e.name.endsWith('.archive')).map(e => e.name)
-                          setBsonSelectedFiles(new Set(archiveNames))
-                          // Preview each archive file in background
-                          for (const name of archiveNames) {
-                            const fullPath = path.endsWith('/') ? path + name : path + '/' + name
-                            setDirArchivePreviews(prev => ({ ...prev, [name]: 'loading' }))
-                            getGo()?.PreviewArchive?.(connectionId, fullPath)
-                              .then(preview => {
-                                if (preview) setDirArchivePreviews(prev => ({ ...prev, [name]: preview }))
-                                else setDirArchivePreviews(prev => ({ ...prev, [name]: 'error' }))
-                              })
-                              .catch(() => setDirArchivePreviews(prev => ({ ...prev, [name]: 'error' })))
-                          }
-                        } else {
-                          setBsonDirEntries([])
-                          setBsonSelectedFiles(new Set())
-                        }
-                      } catch (err) {
-                        console.error('Failed to get directory path:', err)
-                      }
-                    }}
-                  >
-                    Select Folder...
-                  </button>
-                </>
-              )}
-
-              {bsonInputPath && bsonAvailable && (
-                <div className="w-full space-y-2">
-                  <div className="bg-background border border-border rounded px-2.5 py-1.5 text-xs text-text-secondary truncate" title={bsonInputPath}>
-                    {bsonInputPath}
-                  </div>
-
-                  {/* Single archive: show loading / summary */}
-                  {bsonDirEntries.length === 0 && archivePreviewLoading && (
-                    <div className="flex items-center gap-2 px-2.5 py-3 text-xs text-text-dim">
-                      <div className="animate-spin rounded-full h-3 w-3 border-b border-primary" />
-                      Scanning archive...
-                    </div>
-                  )}
-                  {bsonDirEntries.length === 0 && archivePreview && archivePreview.databases.length > 0 && (
-                    <div className="text-xs text-text-muted px-1">
-                      {archivePreview.databases.length} database{archivePreview.databases.length !== 1 ? 's' : ''}, {archivePreview.databases.reduce((sum, db) => sum + db.collections.length, 0)} collections
-                    </div>
-                  )}
-
-                  {/* Directory: file list with checkboxes */}
-                  {bsonDirEntries.length > 0 && bsonDirEntries.some(e => e.name.endsWith('.archive')) && (
-                    <div className="bg-background border border-border rounded overflow-hidden">
-                      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-border bg-surface">
-                        <span className="text-xs text-text-muted">
-                          {bsonSelectedFiles.size} of {bsonDirEntries.filter(e => e.name.endsWith('.archive')).length} archive{bsonDirEntries.filter(e => e.name.endsWith('.archive')).length !== 1 ? 's' : ''}
-                        </span>
-                        <div className="flex gap-2">
-                          <button
-                            className="text-xs text-primary hover:text-primary-hover"
-                            onClick={() => setBsonSelectedFiles(new Set(bsonDirEntries.filter(e => e.name.endsWith('.archive')).map(e => e.name)))}
-                          >
-                            Select All
-                          </button>
-                          <button
-                            className="text-xs text-primary hover:text-primary-hover"
-                            onClick={() => setBsonSelectedFiles(new Set())}
-                          >
-                            Deselect All
-                          </button>
-                        </div>
-                      </div>
-                      <div className="max-h-48 overflow-y-auto divide-y divide-border">
-                        {bsonDirEntries
-                          .filter(e => e.name.endsWith('.archive'))
-                          .map(entry => {
-                            const preview = dirArchivePreviews[entry.name]
-                            return (
-                              <div key={entry.name}>
-                                <label className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-surface-hover/30 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    className="w-3.5 h-3.5 rounded border-border-light bg-background text-primary focus:ring-primary/50"
-                                    checked={bsonSelectedFiles.has(entry.name)}
-                                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                                      const next = new Set(bsonSelectedFiles)
-                                      if (e.target.checked) next.add(entry.name)
-                                      else next.delete(entry.name)
-                                      setBsonSelectedFiles(next)
-                                    }}
-                                  />
-                                  <span className="text-xs text-text-secondary truncate flex-1">{entry.name}</span>
-                                  <span className="text-xs text-text-muted shrink-0">{formatSize(entry.size)}</span>
-                                </label>
-                                {preview === 'loading' && (
-                                  <div className="flex items-center gap-1.5 pl-8 pr-2.5 pb-1.5 text-xs text-text-dim">
-                                    <div className="animate-spin rounded-full h-2.5 w-2.5 border-b border-primary" />
-                                    Scanning...
-                                  </div>
-                                )}
-                                {preview && preview !== 'loading' && preview !== 'error' && preview.databases.length > 0 && (
-                                  <div className="pl-8 pr-2.5 pb-1.5">
-                                    {preview.databases.map(db => (
-                                      <div key={db.name} className="text-xs text-text-dim">
-                                        {db.name}: {db.collections.map(c => c.name).join(', ')}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+  const footer = (
+    <>
+      {step === 'select' && (
+        <>
+          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className={bson ? 'btn btn-secondary' : 'btn btn-primary'} disabled={loading || blocked} onClick={() => choose()}>
+            {loading ? 'Loading...' : 'Choose File...'}
+          </button>
+          {bson && (
+            <button
+              className="btn btn-primary"
+              disabled={!allScanned || blocked || loading}
+              onClick={() => { setSelection(selectArchive(archiveTree)); setStep('bsonConfigure') }}
+            >
+              Next
+            </button>
           )}
+        </>
+      )}
+      {(config || step === 'preview') && <button className="btn btn-secondary" disabled={loading} onClick={back}>Back</button>}
+      {step === 'configure' && (
+        <button className="btn btn-primary" onClick={previewChanges} disabled={!db || !collection || loading || checking || blocked}>
+          <Eye size={15} />Preview Changes
+        </button>
+      )}
+      {step === 'previewing' && <button className="btn btn-secondary" onClick={cancelPreview}>Cancel</button>}
+      {showImport && (
+        <button
+          className={dropping ? 'btn btn-danger' : 'btn btn-primary'}
+          onClick={dropping ? () => setConfirming(true) : execute}
+          disabled={blocked || (bson && !names.length)}
+        >
+          <Download size={15} />{dropping ? 'Drop & Import' : 'Import'}
+        </button>
+      )}
+      {running && (
+        <ProgressActions
+          direction="import"
+          paused={transfer.paused}
+          onTogglePause={bson ? undefined : () => transfer.paused ? getGo()?.ResumeImport?.() : getGo()?.PauseImport?.()}
+          onHide={onHide}
+          onCancel={() => getGo()?.CancelImport?.()}
+        />
+      )}
+      {step === 'done' && <button className="btn btn-primary" onClick={hide}>Done</button>}
+      {step === 'error' && (
+        <>
+          <button className="btn btn-secondary" onClick={hide}>Close</button>
+          <button className="btn btn-primary" onClick={() => {
+            transfer.forget()
+            setPreview(undefined)
+            setStep(bson ? 'bsonConfigure' : 'configure')
+          }}>Retry</button>
+        </>
+      )}
+    </>
+  )
 
-          {/* Step: BSON Configure (tree view selection) */}
-          {step === 'bsonConfigure' && (() => {
-            const tree = getCombinedBsonTree()
-            const collCount = bsonSelectedCollectionCount()
-            const dbCount = bsonSelectedDatabaseCount()
-            return (
-              <div className="flex flex-col" style={{ maxHeight: 'calc(80vh - 120px)' }}>
-                {/* File info bar */}
-                <div className="px-4 py-2 border-b border-border bg-surface shrink-0">
-                  <div className="text-xs text-text-muted truncate" title={bsonInputPath}>
-                    {bsonInputPath.split('/').pop()}
-                    {bsonDirEntries.length > 0 && ` (${bsonSelectedFiles.size} archive${bsonSelectedFiles.size !== 1 ? 's' : ''})`}
-                  </div>
+  return (
+    <>
+      <TransferDialog
+        title={title}
+        icon={icon}
+        step={step}
+        tone={failed ? 'danger' : warning ? 'warning' : 'normal'}
+        onClose={close}
+        closeLabel={running ? 'Hide import progress' : 'Close dialog'}
+        footer={footer}
+      >
+        {showTarget && (
+          <>
+            <ImportSteps active={step === 'select' ? 0 : config ? 1 : 2} bson={bson} />
+            <ImportTarget connection={sourceConnection} readOnly={readOnly} connected={connected} />
+            {blocked && <TransferMessage tone="warning">
+              {readOnly ? 'This connection is read-only. Imports are disabled.' : 'Reconnect before importing.'}
+            </TransferMessage>}
+          </>
+        )}
+        {step === 'select' && (
+          <>
+            <div className="transfer-source">
+              <span className="dialog-mark"><FolderOpen size={19} /></span>
+              <strong>Select a file to import</strong>
+              <p className="transfer-caption">JSON, NDJSON, CSV, ZIP{tool && ' or BSON (.archive)'}</p>
+              {tool && (
+                <button className="btn btn-secondary" onClick={() => choose(true)} disabled={loading || blocked} title="Import a folder of .archive files with mongorestore">
+                  <FolderOpen size={15} />Select Folder...
+                </button>
+              )}
+              {tool === false && <p className="transfer-caption">BSON archives require mongorestore.</p>}
+            </div>
+            {bson && (
+              <>
+                <div className="transfer-file">
+                  <FileArchive size={16} />
+                  <strong className="transfer-name" title={path}>{fileName(path)}</strong>
+                  <span className="transfer-caption ml-auto">mongorestore</span>
                 </div>
-
-                {/* Selection controls */}
-                <div className="px-4 py-2 border-b border-border flex items-center gap-2 shrink-0">
-                  <button className="text-sm text-primary hover:text-primary/80" onClick={() => bsonSelectAll(tree)}>
-                    Select All
-                  </button>
-                  <span className="text-text-dim">|</span>
-                  <button className="text-sm text-primary hover:text-primary/80" onClick={bsonDeselectAll}>
-                    Deselect All
-                  </button>
-                  <span className="ml-auto text-sm text-text-muted">
-                    {collCount} collection{collCount !== 1 ? 's' : ''} in {dbCount} database{dbCount !== 1 ? 's' : ''}
-                  </span>
-                </div>
-
-                {/* Tree view */}
-                <div className="flex-1 overflow-y-auto p-2">
-                  {tree.databases.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-text-dim">No databases found in archive</div>
-                  ) : (
-                    tree.databases.map(db => {
-                      const state = getBsonDbCheckboxState(tree, db.name)
-                      const isExpanded = bsonExpanded.has(db.name)
-                      const totalDocs = db.collections.reduce((sum, c) => sum + c.documents, 0)
-                      return (
-                        <div key={db.name}>
-                          <div
-                            className={`flex items-center gap-2 px-3 py-2 rounded cursor-pointer hover:bg-surface-hover/50 ${
-                              state !== 'unchecked' ? 'bg-surface-hover/30' : ''
-                            }`}
-                          >
-                            <button
-                              className="w-4 h-4 flex items-center justify-center text-text-muted hover:text-text-light shrink-0"
-                              onClick={() => {
-                                setBsonExpanded(prev => {
-                                  const next = new Set(prev)
-                                  if (next.has(db.name)) next.delete(db.name)
-                                  else next.add(db.name)
-                                  return next
-                                })
+                {archives.length > 0 ? (
+                  <>
+                    <SelectActions
+                      count={selectedCount + ' of ' + archives.length + ' archives'}
+                      selectAll={() => setSelectedFiles(new Set(archives.map(entry => entry.name)))}
+                      deselectAll={() => setSelectedFiles(new Set())}
+                    />
+                    <div className="transfer-list">
+                      {archives.map(entry => {
+                        const scan = scans.get(entry.name)
+                        return (
+                          <div key={entry.name}>
+                            <CollectionRow
+                              icon={FileArchive}
+                              name={entry.name}
+                              checked={selectedFiles.has(entry.name)}
+                              onChange={event => {
+                                const files = new Set(selectedFiles)
+                                if (event.target.checked) files.add(entry.name)
+                                else files.delete(entry.name)
+                                setSelectedFiles(files)
                               }}
-                            >
-                              <svg className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                              </svg>
-                            </button>
-                            <input
-                              type="checkbox"
-                              className="w-4 h-4 rounded border-border-light bg-surface text-primary focus:ring-primary/50"
-                              checked={state === 'checked'}
-                              ref={(el) => { if (el) el.indeterminate = state === 'indeterminate' }}
-                              onChange={() => toggleBsonDatabase(tree, db.name)}
+                              metadata={formatBytes(entry.size)}
                             />
-                            <div
-                              className="flex-1 min-w-0"
-                              onClick={() => {
-                                setBsonExpanded(prev => {
-                                  const next = new Set(prev)
-                                  if (next.has(db.name)) next.delete(db.name)
-                                  else next.add(db.name)
-                                  return next
-                                })
-                              }}
-                            >
-                              <div className="text-sm text-text-light truncate">{db.name}</div>
-                              <div className="text-xs text-text-muted">
-                                {db.collections.length} collection{db.collections.length !== 1 ? 's' : ''}
-                                {totalDocs > 0 ? `, ${formatNumber(totalDocs)} docs` : ''}
-                              </div>
+                            <div className="transfer-caption pl-9 pr-3 pb-2">
+                              {!scan && 'Scanning...'}
+                              {scan?.error && <p className="text-error">{scan.error}</p>}
+                              {scan?.preview?.databases.map(item => (
+                                <p key={item.name}>{item.name} · {item.collections.map(coll => coll.name).join(', ')}</p>
+                              ))}
                             </div>
                           </div>
-                          {isExpanded && (
-                            <div className="ml-10 mb-1">
-                              {db.collections.map(coll => (
-                                <label
-                                  key={coll.name}
-                                  className="flex items-center gap-3 px-3 py-1.5 rounded cursor-pointer hover:bg-surface-hover/30"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    className="w-3.5 h-3.5 rounded border-border-light bg-surface text-primary focus:ring-primary/50"
-                                    checked={bsonSelection.get(db.name)?.has(coll.name) || false}
-                                    onChange={() => toggleBsonCollection(db.name, coll.name)}
-                                  />
-                                  <span className="text-xs text-text-light truncate flex-1">{coll.name}</span>
-                                  {coll.documents > 0 && (
-                                    <span className="text-xs text-text-muted shrink-0">{formatNumber(coll.documents)} docs</span>
-                                  )}
-                                </label>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })
-                  )}
-                </div>
-
-                {/* Drop existing option */}
-                <div className="px-4 py-3 border-t border-border shrink-0">
-                  <label className="flex items-center gap-2 text-sm text-text-secondary cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="w-3.5 h-3.5 rounded border-border-light bg-background text-primary focus:ring-primary/50"
-                      checked={bsonDrop}
-                      onChange={(e: ChangeEvent<HTMLInputElement>) => setBsonDrop(e.target.checked)}
-                    />
-                    Drop existing collections before import
-                  </label>
-                  {bsonDrop && (
-                    <p className="text-xs text-error mt-1 ml-6">Target collections will be permanently deleted before importing</p>
-                  )}
-                </div>
-              </div>
-            )
-          })()}
-
-          {/* Step: Configure */}
-          {step === 'configure' && (jsonPreview || csvPreview) && (
-            <div className="p-4 space-y-4">
-              {/* File info */}
-              <div className="bg-surface rounded p-3">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-sm text-text-light font-medium truncate">{filePath.split('/').pop()}</span>
-                  <span className="text-xs text-text-muted shrink-0 ml-2">
-                    {formatSize(fileFormat === 'csv' ? (csvPreview?.fileSize ?? 0) : (jsonPreview?.fileSize ?? 0))}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 text-xs text-text-muted">
-                  {fileFormat === 'csv' ? (
-                    <>
-                      <span>CSV</span>
-                      <span>{formatNumber(csvPreview?.totalRows ?? 0)} rows</span>
-                      <span>{csvPreview?.headers.length ?? 0} columns</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>{jsonPreview?.format === 'ndjson' ? 'NDJSON' : 'JSON Array'}</span>
-                      <span>{formatNumber(jsonPreview?.documentCount ?? 0)} documents</span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* CSV-specific options */}
-              {fileFormat === 'csv' && csvPreview && (
-                <>
-                  <div className="flex gap-4">
-                    <div className="flex-1">
-                      <label className="block text-xs text-text-muted mb-1">Delimiter</label>
-                      <select
-                        className="w-full bg-background border border-border rounded px-2.5 py-1.5 text-sm text-text-secondary focus:border-primary focus:outline-none"
-                        value={csvDelimiter}
-                        onChange={(e: ChangeEvent<HTMLSelectElement>) => setCsvDelimiter(e.target.value)}
-                      >
-                        <option value=",">Comma (,)</option>
-                        <option value={'\t'}>Tab</option>
-                        <option value=";">Semicolon (;)</option>
-                      </select>
+                        )
+                      })}
                     </div>
-                    <div className="flex items-end gap-4">
-                      <label className="flex items-center gap-2 text-sm text-text-secondary cursor-pointer pb-1.5">
-                        <input
-                          type="checkbox"
-                          className="w-4 h-4 rounded border-border-light bg-background text-primary focus:ring-primary/50"
-                          checked={csvHasHeaders}
-                          onChange={(e: ChangeEvent<HTMLInputElement>) => setCsvHasHeaders(e.target.checked)}
-                        />
-                        First row is header
-                      </label>
-                      <label className="flex items-center gap-2 text-sm text-text-secondary cursor-pointer pb-1.5">
-                        <input
-                          type="checkbox"
-                          className="w-4 h-4 rounded border-border-light bg-background text-primary focus:ring-primary/50"
-                          checked={csvTypeInference}
-                          onChange={(e: ChangeEvent<HTMLInputElement>) => setCsvTypeInference(e.target.checked)}
-                        />
-                        Infer types
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* CSV preview table */}
-                  {csvPreview.sampleRows.length > 0 && (
-                    <div>
-                      <label className="block text-xs text-text-muted mb-1">Preview ({Math.min(csvPreview.sampleRows.length, 5)} of {formatNumber(csvPreview.totalRows)} rows)</label>
-                      <div className="bg-background border border-border rounded overflow-x-auto max-h-40 overflow-y-auto">
-                        <table className="text-xs w-full">
-                          <thead>
-                            <tr className="border-b border-border">
-                              {csvPreview.headers.map((h, i) => (
-                                <th key={i} className="px-2 py-1.5 text-left text-text-muted font-medium whitespace-nowrap">{h}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {csvPreview.sampleRows.slice(0, 5).map((row, ri) => (
-                              <tr key={ri} className="border-b border-border last:border-0">
-                                {row.map((cell, ci) => (
-                                  <td key={ci} className="px-2 py-1 text-text-secondary whitespace-nowrap max-w-[200px] truncate">{cell}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* Target database */}
-              <div>
-                <label className="block text-xs text-text-muted mb-1">Target Database</label>
-                {loadingDbs ? (
-                  <div className="text-sm text-text-dim">Loading databases...</div>
-                ) : (
-                  <>
-                    <input
-                      list="target-db-list"
-                      className="w-full bg-background border border-border rounded px-2.5 py-1.5 text-sm text-text-secondary focus:border-primary focus:outline-none"
-                      value={targetDb}
-                      onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                        setTargetDb(e.target.value)
-                        setTargetColl('')
-                      }}
-                      placeholder="Type or select database..."
-                    />
-                    <datalist id="target-db-list">
-                      {databases.map(db => <option key={db} value={db} />)}
-                    </datalist>
                   </>
-                )}
+                ) : !scans.has(path) ? <TransferLoading>Scanning archive...</TransferLoading>
+                  : scans.get(path)?.error ? <TransferMessage tone="danger">{scans.get(path)?.error}</TransferMessage>
+                  : <p className="transfer-caption">{archiveTree.length} database{archiveTree.length === 1 ? '' : 's'} · {archiveTree.reduce((sum, item) => sum + item.collections.length, 0)} collections</p>}
+              </>
+            )}
+          </>
+        )}
+        {config && (
+          <div className="transfer-file">
+            {bson ? <FileArchive size={16} /> : csv ? <FileSpreadsheet size={16} /> : <FileJson size={16} />}
+            <div className="min-w-0">
+              <strong className="transfer-name block" title={path}>{fileName(path)}</strong>
+              <div className="transfer-caption">
+                {bson && <span>mongorestore {tool && tool.mongorestoreVersion}</span>}
+                {bson && archives.length > 0 && <span>{selectedCount} selected</span>}
+                {csv && <>
+                  <span>CSV</span>
+                  <span>{(csv.totalRows + (hasHeaders ? 0 : 1)).toLocaleString()} rows</span>
+                  <span>{csv.headers.length} columns</span>
+                </>}
+                {json && <>
+                  <span>{json.format === 'ndjson' ? 'NDJSON' : 'JSON Array'}</span>
+                  <span>{json.documentCount.toLocaleString()} documents</span>
+                </>}
               </div>
-
-              {/* Target collection */}
-              <div>
-                <label className="block text-xs text-text-muted mb-1">Target Collection</label>
+            </div>
+            {(json || csv) && <span className="transfer-caption ml-auto shrink-0">{formatBytes((json || csv)!.fileSize)}</span>}
+          </div>
+        )}
+        {step === 'bsonConfigure' && (
+          <>
+            <ArchiveSelection databases={archiveTree} selection={selection} onSelect={setSelection} />
+            <p className="transfer-caption">Restore to the original database and collection names on {connectionName}.</p>
+            <label className="transfer-checkbox">
+              <input type="checkbox" checked={dropping} onChange={event => setMode(event.target.checked ? 'override' : 'skip')} />
+              Drop existing collections before import
+            </label>
+            {dropping && <TransferMessage tone="danger">Target collections will be permanently deleted before importing.</TransferMessage>}
+          </>
+        )}
+        {step === 'configure' && (
+          <>
+            <div className="transfer-pair">
+              <label className="transfer-field">
+                <span>Target Database</span>
+                <input
+                  list="target-db-list"
+                  className="input w-full"
+                  value={db}
+                  onChange={event => { setDb(event.target.value); setCollection(''); setCollections([]) }}
+                  placeholder="Type or select database..."
+                />
+                <datalist id="target-db-list">
+                  {databases.map(name => <option key={name} value={name} />)}
+                </datalist>
+              </label>
+              <label className="transfer-field">
+                <span>Target Collection</span>
                 <input
                   list="target-coll-list"
-                  className="w-full bg-background border border-border rounded px-2.5 py-1.5 text-sm text-text-secondary focus:border-primary focus:outline-none"
-                  value={targetColl}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => setTargetColl(e.target.value)}
+                  className="input w-full"
+                  value={collection}
+                  onChange={event => setCollection(event.target.value)}
                   placeholder="Type or select collection..."
                 />
                 <datalist id="target-coll-list">
-                  {collections.map(c => <option key={c} value={c} />)}
+                  {collections.map(name => <option key={name} value={name} />)}
                 </datalist>
-              </div>
-
-              {/* Import mode */}
-              <div>
-                <label className="block text-xs text-text-muted mb-2">Import Mode</label>
-                <div className="space-y-2">
-                  <label className="flex items-start gap-3 p-3 rounded border border-border cursor-pointer hover:bg-surface-hover/30">
-                    <input
-                      type="radio"
-                      name="importMode"
-                      value="skip"
-                      checked={mode === 'skip'}
-                      onChange={() => setMode('skip')}
-                      className="mt-0.5"
-                    />
-                    <div>
-                      <div className="text-sm text-text-light">Keep Existing (Skip)</div>
-                      <div className="text-xs text-text-muted">Skip documents with duplicate _id values</div>
-                    </div>
+              </label>
+            </div>
+            {csv && (
+              <>
+                <div className="flex items-end flex-wrap gap-4">
+                  <div className="grow"><CsvDelimiter value={csv.delimiter} onChange={changeDelimiter} busy={loading} /></div>
+                  <label className="transfer-checkbox h-8">
+                    <input type="checkbox" checked={hasHeaders} onChange={event => setHasHeaders(event.target.checked)} />
+                    First row is header
                   </label>
-                  <label className="flex items-start gap-3 p-3 rounded border border-border cursor-pointer hover:bg-surface-hover/30">
-                    <input
-                      type="radio"
-                      name="importMode"
-                      value="override"
-                      checked={mode === 'override'}
-                      onChange={() => setMode('override')}
-                      className="mt-0.5"
-                    />
-                    <div>
-                      <div className="text-sm text-text-light">Override (Drop & Replace)</div>
-                      <div className="text-xs text-error">Drops the target collection first, then imports fresh</div>
-                    </div>
+                  <label className="transfer-checkbox h-8">
+                    <input type="checkbox" checked={inferTypes} onChange={event => setInferTypes(event.target.checked)} />
+                    Infer types
                   </label>
                 </div>
-              </div>
-
-              {/* Sample doc preview (JSON only) */}
-              {fileFormat === 'json' && jsonPreview?.sampleDoc && (
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">Sample Document</label>
-                  <pre className="bg-background border border-border rounded p-2 text-xs text-text-secondary overflow-x-auto max-h-32 overflow-y-auto font-mono">
-                    {jsonPreview.sampleDoc}
-                  </pre>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step: Previewing (dry-run in progress) */}
-          {step === 'previewing' && (
-            <div className="p-6 text-center">
-              <div className="mb-4">
-                <div className="h-2 bg-surface-hover rounded-full overflow-hidden">
-                  <div className="h-full bg-blue-500 animate-pulse w-full" />
-                </div>
-              </div>
-              <p className="text-sm text-text-muted">Analyzing changes...</p>
-            </div>
-          )}
-
-          {/* Step: Preview (dry-run results) */}
-          {step === 'preview' && dryRunResult && (
-            <div className="p-4">
-              <div className="flex items-center gap-2 mb-4">
-                <svg className="w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                </svg>
-                <span className="text-base font-medium text-text">Preview Changes</span>
-              </div>
-
-              <div className="flex flex-wrap gap-4 mb-4 text-sm">
-                {dryRunResult.documentsDropped && dryRunResult.documentsDropped > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-text-muted">Will Drop:</span>
-                    <span className="text-error font-medium">{formatNumber(dryRunResult.documentsDropped)}</span>
-                  </div>
-                )}
-                <div className="flex items-center gap-1.5">
-                  <span className="text-text-muted">Will Insert:</span>
-                  <span className="text-success font-medium">{formatNumber(dryRunResult.documentsInserted)}</span>
-                </div>
-                {dryRunResult.documentsSkipped > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-text-muted">Will Skip:</span>
-                    <span className="text-yellow-400 font-medium">{formatNumber(dryRunResult.documentsSkipped)}</span>
-                  </div>
-                )}
-                {(dryRunResult.documentsParseError ?? 0) > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-text-muted">Parse Errors:</span>
-                    <span className="text-error font-medium">{formatNumber(dryRunResult.documentsParseError ?? 0)}</span>
-                  </div>
-                )}
-              </div>
-
-              {mode === 'override' && dryRunResult.documentsDropped && dryRunResult.documentsDropped > 0 && (
-                <div className="p-3 bg-error-dark border border-red-800/50 rounded text-sm text-error">
-                  Warning: {formatNumber(dryRunResult.documentsDropped)} documents will be permanently deleted.
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step: Importing */}
-          {step === 'importing' && (
-            <div className="p-6">
-              {paused && (
-                <div className="mb-3 p-2 bg-yellow-900/30 border border-yellow-700/50 rounded text-sm text-yellow-400 flex items-center gap-2">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                  Import paused
-                </div>
-              )}
-              <div className="mb-4">
-                <div className="h-2 bg-surface-hover rounded-full overflow-hidden">
-                  {progress?.total && progress.total > 0 ? (
-                    <div
-                      className="h-full bg-primary transition-all duration-300"
-                      style={{ width: `${getProgressPercent()}%` }}
-                    />
-                  ) : (
-                    <div className="h-full w-full relative">
-                      <div className="absolute inset-0 bg-primary/30" />
-                      <div className="absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-primary to-transparent progress-indeterminate" />
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center justify-between text-xs text-text-muted mt-1">
-                  {progress?.total && progress.total > 0 ? (
-                    <>
-                      <span>{formatNumber(progress.current || 0)} / {formatNumber(progress.total)} documents</span>
-                      <span>{getProgressPercent()}%</span>
-                    </>
-                  ) : progress?.collection ? (
-                    <span>{progress.collection}{progress.current ? ` — ${formatNumber(progress.current)} documents` : ''}</span>
-                  ) : null}
-                </div>
-              </div>
-              <p className="text-sm text-text-muted text-center">
-                {bsonInputPath
-                  ? `Restoring from ${bsonInputPath.split('/').pop()}...`
-                  : `Importing to ${targetDb}.${targetColl}...`
-                }
-              </p>
-            </div>
-          )}
-
-          {/* Step: Done */}
-          {step === 'done' && result && (
-            <div className="p-4">
-              <div className="flex items-center gap-2 mb-4">
-                {result.cancelled ? (
-                  <svg className="w-5 h-5 text-yellow-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                  </svg>
-                ) : (result.documentsFailed ?? 0) > 0 || (result.errors?.length ?? 0) > 0 ? (
-                  <svg className="w-5 h-5 text-yellow-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                )}
-                <span className="text-base font-medium text-text">
-                  {result.cancelled ? 'Import Cancelled' : (result.documentsFailed ?? 0) > 0 ? 'Import Completed with Errors' : 'Import Complete'}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-4 mb-4 text-sm">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-text-muted">Inserted:</span>
-                  <span className="text-success font-medium">{formatNumber(result.documentsInserted)}</span>
-                </div>
-                {result.documentsSkipped > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-text-muted">Skipped:</span>
-                    <span className="text-yellow-400 font-medium">{formatNumber(result.documentsSkipped)}</span>
-                  </div>
-                )}
-                {(result.documentsFailed ?? 0) > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-text-muted">Failed:</span>
-                    <span className="text-error font-medium">{formatNumber(result.documentsFailed!)}</span>
-                  </div>
-                )}
-              </div>
-
-              {result.errors?.length > 0 && (
-                <div className="bg-surface rounded border border-border overflow-hidden">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-border">
-                    <span className="text-xs text-text-muted">{formatNumber(result.errors.length)} unique error{result.errors.length !== 1 ? 's' : ''}</span>
-                    <button
-                      className="text-xs text-primary hover:text-primary-hover"
-                      onClick={() => {
-                        navigator.clipboard.writeText(result.errors.join('\n'))
-                        notify.success('Errors copied to clipboard')
-                      }}
-                    >
-                      Copy All
-                    </button>
-                  </div>
-                  <div className="max-h-32 overflow-y-auto p-2">
-                    {result.errors.map((err, i) => (
-                      <div key={i} className="text-xs text-text-muted font-mono break-all py-0.5">{err}</div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step: Error */}
-          {step === 'error' && errorInfo && (
-            <div className="p-4">
-              <div className="flex items-center gap-2 mb-4">
-                <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-base font-medium text-text">Import Failed</span>
-              </div>
-              <div className="bg-error-dark border border-red-800/50 rounded p-3 text-sm text-error">
-                {errorInfo.error}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-4 py-3 border-t border-border flex justify-end gap-2 shrink-0">
-          {step === 'select' && (
-            <>
-              <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-              {bsonInputPath && bsonAvailable && (
-                <button
-                  className="btn btn-primary"
-                  onClick={goToBsonConfigure}
-                  disabled={
-                    archivePreviewLoading ||
-                    (bsonDirEntries.length === 0 && !archivePreview) ||
-                    (bsonDirEntries.length > 0 && bsonSelectedFiles.size === 0) ||
-                    (bsonDirEntries.length > 0 && [...bsonSelectedFiles].every(f => {
-                      const p = dirArchivePreviews[f]
-                      return p === 'loading'
-                    }))
-                  }
-                >
-                  Next
-                </button>
-              )}
-            </>
-          )}
-          {step === 'bsonConfigure' && (
-            <>
-              <button className="btn btn-ghost" onClick={() => setStep('select')}>Back</button>
-              <button
-                className={`btn ${bsonDrop ? 'btn-danger' : 'btn-primary'}`}
-                onClick={bsonDrop ? () => setShowBsonDropConfirm(true) : startBSONImport}
-                disabled={bsonSelectedCollectionCount() === 0}
-              >
-                {bsonDrop ? 'Drop & Import' : 'Import'}
-              </button>
-            </>
-          )}
-          {step === 'configure' && (
-            <>
-              <button className="btn btn-ghost" onClick={() => setStep('select')}>Back</button>
-              <button
-                className="btn btn-primary"
-                onClick={handlePreview}
-                disabled={!targetDb || !targetColl}
-              >
-                Preview Changes
-              </button>
-            </>
-          )}
-          {step === 'previewing' && (
-            <button className="btn btn-ghost" onClick={() => setStep('configure')}>Cancel</button>
-          )}
-          {step === 'preview' && (
-            <>
-              <button className="btn btn-ghost" onClick={() => setStep('configure')}>Back</button>
-              <button
-                className={`btn ${mode === 'override' ? 'btn-danger' : 'btn-primary'}`}
-                onClick={mode === 'override' ? () => setShowOverrideConfirm(true) : startImport}
-              >
-                {mode === 'override' ? 'Drop & Import' : 'Import'}
-              </button>
-            </>
-          )}
-          {step === 'importing' && (
-            <>
-              {!paused && onHide && (
-                <button className="btn btn-ghost mr-auto" onClick={onHide}>Hide</button>
-              )}
-              {!bsonInputPath && (
-                <button className="btn btn-ghost inline-flex items-center" onClick={togglePause}>
-                  {paused ? 'Resume' : 'Pause'}
-                </button>
-              )}
-              <button className="btn btn-ghost" onClick={() => getGo()?.CancelImport?.()}>Cancel</button>
-            </>
-          )}
-          {step === 'done' && (
-            <button className="btn btn-primary" onClick={onHide ?? onClose}>Done</button>
-          )}
-          {step === 'error' && (
-            <>
-              <button className="btn btn-ghost" onClick={onHide ?? onClose}>Close</button>
-              <button className="btn btn-primary" onClick={() => setStep(bsonInputPath ? 'bsonConfigure' : 'configure')}>Retry</button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <ConfirmDialog
-        open={showOverrideConfirm}
-        title="Override Collection"
-        message={
-          <div>
-            <p className="mb-3">This will DROP the collection <span className="text-text-light">{targetDb}.{targetColl}</span> and replace it with the imported data.</p>
-            {dryRunResult?.documentsDropped && dryRunResult.documentsDropped > 0 && (
-              <div className="p-3 bg-error-dark border border-red-800/50 rounded text-sm text-error mb-3">
-                {formatNumber(dryRunResult.documentsDropped)} documents will be permanently deleted.
+                {loading ? <TransferLoading>Reading columns…</TransferLoading> : <CsvSample preview={csv} hasHeaders={hasHeaders} />}
+              </>
+            )}
+            {json?.sampleDoc && (
+              <div className="transfer-field">
+                <span>Sample Document</span>
+                <pre className="transfer-sample" tabIndex={0}>{json.sampleDoc}</pre>
               </div>
             )}
-            <p className="text-error text-sm">This action cannot be undone.</p>
-          </div>
-        }
-        confirmLabel="Drop & Import"
-        danger={true}
-        onConfirm={() => {
-          setShowOverrideConfirm(false)
-          startImport()
-        }}
-        onCancel={() => setShowOverrideConfirm(false)}
-      />
+            <ImportModeOptions
+              value={mode}
+              onChange={setMode}
+              warning={'Drops ' + (db && collection ? target : 'the target collection') + ' before importing. This cannot be undone.'}
+            />
+          </>
+        )}
+        {error && <TransferMessage tone="danger">{error}</TransferMessage>}
+        {step === 'previewing' && (
+          <>
+            <TransferLoading>Analyzing changes...</TransferLoading>
+            <p className="transfer-caption text-center">Preview only · No data changed</p>
+          </>
+        )}
+        {step === 'preview' && preview && (
+          <ImportSummary
+            report={{ connection: connectionName, source: path, target, action, result: preview }}
+            preview
+            warning={dropping ? 'The import will drop ' + target + ' and replace it with the file contents.' : undefined}
+          />
+        )}
+        {running && (
+          <TransferProgress
+            direction="import"
+            source={path}
+            target={bson ? [connectionName, transfer.progress?.database, transfer.progress?.collection].filter(Boolean).join(' / ') : connectionName + ' / ' + target}
+            startedAt={transfer.startedAt}
+            data={transfer.progress}
+            status={bson ? 'Restoring from ' + fileName(path) + '...' : 'Importing documents'}
+            paused={transfer.paused}
+            eta={transfer.eta}
+          />
+        )}
+        {summary && transfer.report && (
+          <>
+            {!bson && <strong className="transfer-name" title={connectionName}>{connectionName}</strong>}
+            <ImportSummary report={transfer.report} detail={bson && !!transfer.report.result?.databases?.length} />
+          </>
+        )}
+      </TransferDialog>
 
-      <ConfirmDialog
-        open={showBsonDropConfirm}
-        title="Drop & Import"
-        message={
-          <div>
-            <p className="mb-3">Selected collections will be <span className="text-error">dropped</span> before importing. Existing data in those collections will be permanently deleted.</p>
-            <p className="text-error text-sm">This action cannot be undone.</p>
+      <TransferConfirm
+        protection={protection}
+        open={confirming && !blocked}
+        title={bson ? 'Drop & Import' : 'Override Collection'}
+        message={(
+          <div className="space-y-3 [overflow-wrap:anywhere]">
+            <p className="font-medium">{connectionName}</p>
+            {bson ? (
+              <>
+                <p>Selected collections will be dropped before importing. Existing data in those collections will be permanently deleted.</p>
+                <ul className="max-h-40 overflow-y-auto">{names.map(name => <li key={name}>{name}</li>)}</ul>
+              </>
+            ) : (
+              <>
+                <p>This will drop the collection <strong>{target}</strong> and replace it with data from {fileName(path)}.</p>
+                {!!preview?.documentsDropped && <p>{preview.documentsDropped.toLocaleString()} documents will be permanently deleted.</p>}
+              </>
+            )}
+            <p className="text-error">This action cannot be undone.</p>
           </div>
-        }
+        )}
         confirmLabel="Drop & Import"
-        danger={true}
-        onConfirm={() => {
-          setShowBsonDropConfirm(false)
-          startBSONImport()
-        }}
-        onCancel={() => setShowBsonDropConfirm(false)}
+        danger
+        onConfirm={execute}
+        onCancel={() => setConfirming(false)}
       />
-    </div>,
-    document.body
+    </>
   )
 }

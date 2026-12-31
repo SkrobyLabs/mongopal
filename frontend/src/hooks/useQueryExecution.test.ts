@@ -59,6 +59,7 @@ vi.mock('../components/contexts/SchemaContext', () => ({
 vi.mock('../components/Settings', () => ({
   loadSettings: () => ({
     queryTimeout: 30,
+    queryLimit: Number(localStorage.getItem('mock-query-limit')),
     ldhWarningThresholdKB: 100,
     ldhFieldCountThreshold: 50,
     ldhMaxVisibleColumns: 30,
@@ -88,6 +89,23 @@ describe('useQueryExecution', () => {
       const { result } = renderHook(() => useQueryExecution(defaultOptions))
       expect(result.current.query).toContain('users')
       expect(result.current.query).toContain('find')
+    })
+
+    it('uses the configured page size for new tabs without replacing an existing tab’s choice', () => {
+      localStorage.setItem('mock-query-limit', '25')
+      const active = renderHook(() => useQueryExecution(defaultOptions))
+      expect(active.result.current.limit).toBe(25)
+      localStorage.setItem('mock-query-limit', '200')
+      active.rerender()
+      expect(active.result.current.limit).toBe(25)
+      const next = renderHook(() => useQueryExecution(defaultOptions))
+      expect(next.result.current.limit).toBe(200)
+    })
+
+    it('ignores an invalid persisted page size', () => {
+      localStorage.setItem('mock-query-limit', '-1')
+      const { result } = renderHook(() => useQueryExecution(defaultOptions))
+      expect(result.current.limit).toBe(50)
     })
 
     it('should start with empty documents', () => {
@@ -335,6 +353,24 @@ describe('useQueryExecution', () => {
       expect(find.mock.calls[2][4]).toMatchObject({ skip: 0 })
       expect(result.current.skip).toBe(0)
       expect(result.current.hasUnrunChanges).toBe(false)
+    })
+
+    it('shows all fields for the current results without overwriting or executing a new draft', async () => {
+      const { result, find } = setup()
+      window.go!.main!.App!.GetCollectionProfile = vi.fn().mockResolvedValue({
+        fieldCount: 80, topFields: ['_id', 'status', 'name'], avgDocSizeBytes: 1200,
+      })
+      await runFirst(result)
+      expect(find.mock.calls[0][4].projection).toBe('{"status":1,"name":1}')
+      expect(result.current.autoProjectionInfo).toEqual({ fieldCount: 2, totalFields: 80 })
+      act(() => result.current.setQuery(edited))
+      act(() => result.current.handleShowAllFields())
+      await waitFor(() => expect(result.current.autoProjectionInfo).toBeNull())
+      expect(find).toHaveBeenCalledTimes(2)
+      expect(find.mock.calls[1][3]).toBe('{"status":"active"}')
+      expect(find.mock.calls[1][4]).toMatchObject({ projection: '', sort: '{"name":1}' })
+      expect(result.current.query).toBe(edited)
+      expect(result.current.hasUnrunChanges).toBe(true)
     })
 
     it('executes an explicit table action snapshot at page zero', async () => {

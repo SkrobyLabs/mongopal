@@ -65,6 +65,7 @@ export interface JsonSchemaProperty {
   properties?: Record<string, JsonSchemaProperty>
   items?: JsonSchemaProperty
   oneOf?: JsonSchemaProperty[]
+  anyOf?: JsonSchemaProperty[]
 }
 
 /**
@@ -133,60 +134,42 @@ export function toJsonSchema(schemaResult: SchemaResult): JsonSchema {
     'Decimal128': { type: 'string' },
   }
 
-  const convertField = (field: SchemaField): JsonSchemaProperty => {
-    // Handle union types (e.g., "String | Null")
-    if (field.type.includes(' | ')) {
-      const types = field.type.split(' | ').map(t => t.trim())
-      const schemas = types.map(t => {
-        if (t.startsWith('Array')) return { type: 'array' }
-        if (t === 'Object') return { type: 'object' }
-        return typeMap[t] || { type: 'string' }
-      })
-      return { oneOf: schemas }
-    }
-
-    // Handle arrays
-    if (field.type.startsWith('Array')) {
-      const result: JsonSchemaProperty = { type: 'array' }
-      if (field.arrayType && field.arrayType.fields) {
-        result.items = {
-          type: 'object',
-          properties: {},
-        }
-        for (const [name, f] of Object.entries(field.arrayType.fields)) {
-          result.items.properties![name] = convertField(f)
-        }
-      }
-      return result
-    }
-
-    // Handle objects
-    if (field.type === 'Object' && field.fields) {
-      const result: JsonSchemaProperty = {
-        type: 'object',
-        properties: {},
-      }
-      for (const [name, f] of Object.entries(field.fields)) {
-        result.properties![name] = convertField(f)
-      }
-      return result
-    }
-
-    return typeMap[field.type] || { type: 'string' }
+  // Define own properties even for legal MongoDB field names like "__proto__".
+  function convertProperties(fields: Record<string, SchemaField>): Record<string, JsonSchemaProperty> {
+    return Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, convertField(field)]))
   }
 
-  const jsonSchema: JsonSchema = {
+  function convertType(type: string, field: SchemaField): JsonSchemaProperty {
+    if (type === 'Object') {
+      return field.fields
+        ? { type: 'object', properties: convertProperties(field.fields) }
+        : { type: 'object' }
+    }
+    if (type === 'Array' || type.startsWith('Array<')) {
+      const result: JsonSchemaProperty = { type: 'array' }
+      if (field.arrayType?.fields && (type === 'Array' || type === 'Array<Object>')) {
+        result.items = { type: 'object', properties: convertProperties(field.arrayType.fields) }
+      }
+      return result
+    }
+    return Object.prototype.hasOwnProperty.call(typeMap, type) ? typeMap[type] : { type: 'string' }
+  }
+
+  function convertField(field: SchemaField): JsonSchemaProperty {
+    const types = field.type.split(' | ').map(type => convertType(type.trim(), field))
+    if (types.length === 1) return types[0]
+    // BSON types can overlap when converted to JSON (e.g. Int32 and Double).
+    // oneOf would incorrectly reject values matching both branches.
+    const kinds = types.map(schema => schema.type === 'integer' ? 'number' : schema.type)
+    return new Set(kinds).size === kinds.length ? { oneOf: types } : { anyOf: types }
+  }
+
+  return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     title: schemaResult.collection,
     type: 'object',
-    properties: {},
+    properties: convertProperties(schemaResult.fields),
   }
-
-  for (const [name, field] of Object.entries(schemaResult.fields)) {
-    jsonSchema.properties[name] = convertField(field)
-  }
-
-  return jsonSchema
 }
 
 /**

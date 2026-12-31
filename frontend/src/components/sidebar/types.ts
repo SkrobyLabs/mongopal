@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { SavedConnection, Folder } from '../contexts/ConnectionContext'
 
@@ -111,6 +112,7 @@ export interface SidebarSelectionItem {
  * Context menu item
  */
 export interface ContextMenuItem {
+  icon?: LucideIcon
   type?: 'separator'
   label?: string
   onClick?: () => void
@@ -137,6 +139,7 @@ export interface ContextMenuState {
  * Confirm dialog state
  */
 export interface ConfirmDialogState {
+  connectionIds?: string[]
   title: string
   message: string
   confirmText: string
@@ -179,18 +182,6 @@ export interface FolderHelpers {
   getChildFolders: (parentId: string) => Folder[]
   getDescendantIds: (folderId: string, visited?: Set<string>) => string[]
   getFolderDepth: (folderId: string, depth?: number) => number
-}
-
-// =============================================================================
-// Icon Props
-// =============================================================================
-
-export interface IconProps {
-  className?: string
-}
-
-export interface StarIconProps extends IconProps {
-  filled?: boolean
 }
 
 // =============================================================================
@@ -357,6 +348,11 @@ export interface ConnectionNodeProps {
 }
 
 export interface SidebarProps {
+  onCollapse?: () => void
+  onNewConnection?: () => void
+  onSettings?: () => void
+  transfersOpen?: boolean
+  onTransfers?: () => void
   onManageConnections: () => void
   onEditConnection: (conn: SavedConnection) => void
   onDeleteConnection: (connId: string) => void

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -127,20 +126,16 @@ func (s *Service) exportDatabases(opts DatabaseExportOptions, dbNames []string) 
 	}
 
 	exportID := fmt.Sprintf("db-%s-%d", opts.ConnID, time.Now().UnixNano())
-	exportCtx, exportCancel := context.WithCancel(context.Background())
-	s.state.SetExportCancel(exportID, exportCancel)
-	s.state.ResetExportPause()
-	defer s.state.ClearExportCancel(exportID)
-	defer s.state.ResetExportPause()
+	exportCtx := s.state.StartExport(exportID)
+	defer s.state.FinishExport(exportID)
 
-	zipFile, err := os.Create(filePath)
+	zipFile, err := stageExport(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
-	defer zipFile.Close()
+	defer zipFile.discard()
 
 	zipWriter := zip.NewWriter(zipFile)
-	defer zipWriter.Close()
 
 	manifest := types.ExportManifest{
 		Version:    "1.0",
@@ -208,9 +203,7 @@ func (s *Service) exportDatabases(opts DatabaseExportOptions, dbNames []string) 
 		select {
 		case <-exportCtx.Done():
 			s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
-			zipWriter.Close()
-			zipFile.Close()
-			os.Remove(filePath)
+
 			return fmt.Errorf("export cancelled")
 		default:
 		}
@@ -345,52 +338,24 @@ func (s *Service) exportDatabases(opts DatabaseExportOptions, dbNames []string) 
 				docCursor.Close(ctx)
 				cancel()
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
-				zipWriter.Close()
-				zipFile.Close()
-				os.Remove(filePath)
+
 				return fmt.Errorf("export cancelled")
 			}
 			docCursor.Close(ctx)
 			cancel()
-
-			// Export indexes
-			var indexes []bson.M
-			ctx2, cancel2 := core.ContextWithTimeout()
-			indexCursor, err := coll.Indexes().List(ctx2)
-			if err != nil {
-				s.state.EmitEvent("export:warning", map[string]interface{}{
-					"database":   dbName,
-					"collection": collName,
-					"error":      fmt.Sprintf("failed to list indexes: %v", err),
-				})
-			} else {
-				for indexCursor.Next(ctx2) {
-					var idx bson.M
-					if err := indexCursor.Decode(&idx); err != nil {
-						continue
-					}
-					// Skip the _id index (auto-created)
-					if name, ok := idx["name"].(string); ok && name == "_id_" {
-						continue
-					}
-					indexes = append(indexes, idx)
-				}
-				indexCursor.Close(ctx2)
+			if err := docCursor.Err(); err != nil {
+				return fmt.Errorf("read documents: %w", err)
 			}
-			cancel2()
 
-			// Write indexes.json (even if empty)
-			indexPath := fmt.Sprintf("%s/%s/indexes.json", dbName, collName)
-			indexWriter, err := zipWriter.Create(indexPath)
-			if err == nil {
-				indexData, _ := json.MarshalIndent(indexes, "", "  ")
-				indexWriter.Write(indexData)
+			indexCount, err := s.writeIndexes(exportCtx, zipWriter, coll)
+			if err != nil {
+				return fmt.Errorf("export indexes: %w", err)
 			}
 
 			dbManifest.Collections = append(dbManifest.Collections, types.ExportManifestCollection{
 				Name:       collName,
 				DocCount:   docCount,
-				IndexCount: len(indexes),
+				IndexCount: indexCount,
 			})
 		}
 
@@ -404,6 +369,14 @@ func (s *Service) exportDatabases(opts DatabaseExportOptions, dbNames []string) 
 	}
 	manifestData, _ := json.MarshalIndent(manifest, "", "  ")
 	manifestWriter.Write(manifestData)
+
+	if err := zipWriter.Close(); err != nil {
+		return fmt.Errorf("finish ZIP: %w", err)
+	}
+
+	if err := s.publish(exportCtx, exportID, zipFile); err != nil {
+		return err
+	}
 
 	// Emit 100% progress before complete
 	s.state.EmitEvent("export:progress", types.ExportProgress{

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { NotificationProvider } from './NotificationContext'
 import { useConnection, ConnectionContextValue } from './contexts/ConnectionContext'
 import IndexView, { MongoIndex } from './IndexView'
@@ -25,12 +26,14 @@ interface DefaultConnectionContext {
   activeConnections: string[]
   connectingIds: Set<string>
   connect: Mock
+  getConnectionById: Mock
 }
 
 const defaultConnectionContext: DefaultConnectionContext = {
   activeConnections: ['conn1'],
   connectingIds: new Set(),
   connect: vi.fn(),
+  getConnectionById: vi.fn(() => ({ name: 'Test connection' })),
 }
 
 beforeEach(() => {
@@ -143,6 +146,7 @@ describe('IndexView', () => {
       mockListIndexes.mockResolvedValue(mockIndexes)
       renderWithProvider(<IndexView {...defaultProps} />)
 
+      expect(await screen.findByText('3 indexes')).toBeInTheDocument()
       expect(screen.getByText('Index Manager')).toBeInTheDocument()
       expect(screen.getByText('testdb.testcoll')).toBeInTheDocument()
     })
@@ -270,8 +274,9 @@ describe('IndexView', () => {
       })
 
       // Click to expand
-      const indexCard = screen.getByText('email_1').closest('.cursor-pointer')
-      fireEvent.click(indexCard!)
+      const indexCard = screen.getByRole('button', { name: 'email_1' })
+      fireEvent.click(indexCard)
+      expect(indexCard).toHaveAttribute('aria-expanded', 'true')
 
       // Should show expanded details
       await waitFor(() => {
@@ -471,5 +476,154 @@ describe('IndexView', () => {
         expect(mockListIndexes).toHaveBeenCalledTimes(2)
       })
     })
+  })
+})
+
+describe('Index order and write controls', () => {
+  const target = { connectionId: 'conn1', database: 'warehouse', collection: 'stock' }
+  const index: MongoIndex = {
+    name: 'stock_1', keys: { stock: 1 }, sparse: false, unique: false, size: 0,
+  }
+
+  function list(connection = {}) {
+    mockedUseConnection.mockReturnValue({
+      ...defaultConnectionContext,
+      getConnectionById: () => ({ name: 'Dev store', ...connection }),
+    })
+    mockListIndexes.mockResolvedValue([index])
+    renderWithProvider(<IndexView {...target}/>)
+    return screen.findByText('stock_1')
+  }
+
+  async function form() {
+    await list()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Index' }))
+    return within(screen.getByRole('form', { name: 'Create index' }))
+  }
+
+  it('creates compound indexes in the displayed order with arbitrary own keys and all options', async () => {
+    const user = userEvent.setup()
+    const inputs = await form()
+    const first = inputs.getByRole('textbox', { name: 'Field 1' })
+    expect(first).toHaveFocus()
+    await user.type(first, 'warehouse.code')
+    await user.selectOptions(inputs.getByRole('combobox', { name: 'Direction 1' }), '-1')
+    await user.click(inputs.getByRole('button', { name: 'Add key' }))
+    await user.type(inputs.getByRole('textbox', { name: 'Field 2' }), '2')
+    await user.click(inputs.getByRole('button', { name: 'Add key' }))
+    await user.type(inputs.getByRole('textbox', { name: 'Field 3' }), '__proto__')
+    await user.click(inputs.getByRole('button', { name: 'Move key 3 up' }))
+    expect(inputs.getByRole('textbox', { name: 'Field 2' })).toHaveValue('__proto__')
+    await user.type(inputs.getByPlaceholderText('Auto-generated if empty'), 'preserve-order')
+    for (const name of ['Unique', 'Sparse', 'Background']) {
+      await user.click(inputs.getByRole('checkbox', { name }))
+    }
+    await user.click(inputs.getByRole('button', { name: 'Create Index' }))
+    expect(mockCreateIndex).toHaveBeenCalledWith('conn1', 'warehouse', 'stock',
+      { 'warehouse.code': -1, ['__proto__']: 1, '2': 1 },
+      {
+        keyOrder: ['warehouse.code', '__proto__', '2'],
+        unique: true, sparse: true, background: false, name: 'preserve-order', expireAfterSeconds: 0,
+      })
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Create Index' })).toHaveFocus()
+    expect(mockListIndexes).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks duplicates, blank fields, fractional or oversized TTLs and compound expiration', async () => {
+    const inputs = await form()
+    const create = inputs.getByRole('button', { name: 'Create Index' })
+    const ttl = inputs.getByRole('spinbutton', { name: 'TTL (seconds)' })
+    expect(create).toBeDisabled()
+    fireEvent.change(inputs.getByLabelText('Field 1'), { target: { value: 'expiresAt' } })
+    fireEvent.click(inputs.getByText('Add key'))
+    expect(create).toBeDisabled()
+    fireEvent.change(inputs.getByLabelText('Field 2'), { target: { value: 'expiresAt' } })
+    expect(inputs.getByRole('alert')).toHaveTextContent('appears more than once')
+    expect(create).toBeDisabled()
+    fireEvent.change(inputs.getByLabelText('Field 2'), { target: { value: 'tenant' } })
+    expect(create).toBeEnabled()
+    fireEvent.change(ttl, { target: { value: '60' } })
+    expect(inputs.getByRole('alert')).toHaveTextContent('single date field')
+    expect(create).toBeDisabled()
+    fireEvent.click(inputs.getByRole('button', { name: 'Remove key 2' }))
+    for (const value of ['-1', '0.9', '2147483648']) {
+      fireEvent.change(ttl, { target: { value } })
+      expect(create).toBeDisabled()
+    }
+    expect(mockCreateIndex).not.toHaveBeenCalled()
+    fireEvent.change(ttl, { target: { value: '3600' } })
+    expect(ttl).toHaveAccessibleDescription(/deletes expired documents automatically/)
+    fireEvent.click(create)
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+    expect(mockCreateIndex).toHaveBeenCalledWith('conn1', 'warehouse', 'stock', { expiresAt: 1 },
+      expect.objectContaining({ keyOrder: ['expiresAt'], expireAfterSeconds: 3600, background: true }))
+  })
+
+  it('retains a failed draft and returns focus to the opener on Escape', async () => {
+    const inputs = await form()
+    mockCreateIndex.mockRejectedValueOnce(new Error('Duplicate values'))
+    fireEvent.change(inputs.getByLabelText('Field 1'), { target: { value: 'key' } })
+    fireEvent.click(inputs.getByRole('button', { name: 'Create Index' }))
+    expect(await inputs.findByRole('alert')).toHaveTextContent('Duplicate values')
+    expect(inputs.getByLabelText('Field 1')).toHaveValue('key')
+    fireEvent.keyDown(inputs.getByLabelText('Field 1'), { key: 'Escape' })
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Create Index' })).toHaveFocus()
+  })
+
+  it('retains inspection and copy actions while withholding writes on read-only connections', async () => {
+    await list({ readOnly: true })
+    expect(screen.queryByText('Create Index')).toBeNull()
+    expect(screen.queryByTitle('Drop index')).toBeNull()
+    expect(screen.getByTitle('Copy index details')).toBeEnabled()
+    expect(screen.getByTitle('Refresh indexes')).toBeEnabled()
+  })
+
+  it('names the target and requires both confirmation and the configured delay before dropping', async () => {
+    await list({ requireDeleteConfirmation: true, destructiveDelay: 2 })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByTitle('Drop index'))
+      const dialog = within(screen.getByRole('alertdialog'))
+      const drop = dialog.getByRole('button', { name: 'Drop Index' })
+      expect(dialog.getByText('Dev store · warehouse.stock')).toBeVisible()
+      expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+      expect(drop).toBeDisabled()
+      fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'DELETE' } })
+      expect(drop).toBeDisabled()
+      act(() => vi.advanceTimersByTime(2000))
+      expect(drop).toBeEnabled()
+      fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'delete' } })
+      expect(drop).toBeDisabled()
+      expect(mockDropIndex).not.toHaveBeenCalled()
+      fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'DELETE' } })
+      await act(async () => { fireEvent.click(drop) })
+      expect(mockDropIndex).toHaveBeenCalledWith('conn1', 'warehouse', 'stock', 'stock_1')
+      expect(mockListIndexes).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('displays and copies BSON key order, special keys, zero TTL and missing statistics', async () => {
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText')
+    mockListIndexes.mockResolvedValue([{
+      ...index, keys: { z: -1, 3: 1, coordinates: 0 }, keyOrder: ['z', 'coordinates', '3'],
+      keyTypes: { coordinates: '2dsphere' }, hasTTL: true, sizeUnavailable: true, usageAvailable: true,
+      version: 2, partialFilterExpression: { active: true },
+    }])
+    renderWithProvider(<IndexView {...target}/>)
+    await user.click(await screen.findByRole('button', { name: 'stock_1' }))
+    expect(screen.getByText('TTL: 0s')).toBeVisible()
+    expect(screen.getByText('0 ops')).toBeVisible()
+    expect(screen.getByText('Unavailable')).toBeVisible()
+    expect(screen.getByText('Partial Filter Expression')).toBeVisible()
+    expect(screen.getByText('Index Keys').parentElement).toHaveTextContent('zDESC (-1)coordinates2dsphere3ASC (1)')
+    await user.click(screen.getByTitle('Copy index details'))
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('z: -1 (DESC)\n  coordinates: 2dsphere\n  3: 1 (ASC)'))
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('TTL: 0 seconds'))
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('Usage: 0 ops'))
   })
 })

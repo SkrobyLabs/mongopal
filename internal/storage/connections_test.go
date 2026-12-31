@@ -32,9 +32,11 @@ func TestSaveExtendedConnection_NewConnection(t *testing.T) {
 	svc := setupTestConnectionService(t)
 
 	conn := types.ExtendedConnection{
-		ID:       "conn-1",
-		Name:     "Test",
-		MongoURI: "mongodb://user:pass123@localhost:27017/",
+		ID:                        "conn-1",
+		Name:                      "Test",
+		MongoURI:                  "mongodb://user:pass123@localhost:27017/",
+		DestructiveDelay:          5,
+		RequireDeleteConfirmation: true,
 	}
 
 	if err := svc.SaveExtendedConnection(conn); err != nil {
@@ -57,6 +59,9 @@ func TestSaveExtendedConnection_NewConnection(t *testing.T) {
 	}
 	if conns[0].URI != "mongodb://user@localhost:27017/" {
 		t.Errorf("expected password stripped from in-memory URI, got %s", conns[0].URI)
+	}
+	if conns[0].DestructiveDelay != 5 || !conns[0].RequireDeleteConfirmation {
+		t.Fatal("connection list lost the saved deletion protections")
 	}
 }
 

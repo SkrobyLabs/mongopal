@@ -113,16 +113,15 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 
 	// Create cancellable context with unique export ID
 	exportID := fmt.Sprintf("csv-%s-%s-%d", dbName, collName, time.Now().UnixNano())
-	exportCtx, exportCancel := context.WithCancel(context.Background())
-	s.state.SetExportCancel(exportID, exportCancel)
-	defer s.state.ClearExportCancel(exportID)
+	exportCtx := s.state.StartExport(exportID)
+	defer s.state.FinishExport(exportID)
 
 	// Create file
-	file, err := os.Create(filePath)
+	file, err := stageExport(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
-	defer file.Close()
+	defer file.discard()
 
 	// Parse filter
 	var filter bson.M
@@ -191,7 +190,6 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 				cursor.Close(ctx)
 				tempWriter.Flush()
 				tempFile.Close()
-				os.Remove(filePath)
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			}
@@ -201,7 +199,6 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 				cursor.Close(ctx)
 				tempWriter.Flush()
 				tempFile.Close()
-				os.Remove(filePath)
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			default:
@@ -246,12 +243,18 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 		docCount++
 	}
 	cursor.Close(ctx)
-	tempWriter.Flush()
-	tempFile.Close()
-	totalDocs := docCount
-	if totalDocs == 0 {
-		totalDocs = 1 // Avoid division by zero for empty collections
+	if err := cursor.Err(); err != nil {
+		tempFile.Close()
+		return fmt.Errorf("read documents: %w", err)
 	}
+	if err := tempWriter.Flush(); err != nil {
+		tempFile.Close()
+		return fmt.Errorf("write temporary CSV data: %w", err)
+	}
+	if err := tempFile.Close(); err != nil {
+		return fmt.Errorf("close temporary CSV data: %w", err)
+	}
+	totalDocs := docCount
 
 	// Emit 80% progress - download complete, starting CSV write
 	s.state.EmitEvent("export:progress", types.ExportProgress{
@@ -311,8 +314,7 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 			// Wait if paused (also checks for cancellation)
 			if !s.state.WaitIfExportPaused(exportCtx) {
 				writer.Flush()
-				file.Close()
-				os.Remove(filePath)
+
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			}
@@ -320,16 +322,15 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 			select {
 			case <-exportCtx.Done():
 				writer.Flush()
-				file.Close()
-				os.Remove(filePath)
+
 				s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID, "database": dbName, "collection": collName})
 				return fmt.Errorf("export cancelled")
 			default:
 			}
 
 			// Progress: writing is 80-100% of total (20% of work)
-			// Calculate: 80% + (exportedCount / totalDocs) * 20%
-			writePct := 8000 + (exportedCount*2000)/totalDocs // 8000-10000 (80-100%)
+			// Calculate: 80% + (exportedCount / max(totalDocs, 1)) * 20%
+			writePct := 8000 + (exportedCount*2000)/max(totalDocs, 1) // 8000-10000 (80-100%)
 			s.state.EmitEvent("export:progress", types.ExportProgress{
 				ExportID:      exportID,
 				Phase:         "writing",
@@ -356,14 +357,21 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 		}
 
 		if err := writer.Write(row); err != nil {
-			continue
+			return fmt.Errorf("write CSV row: %w", err)
 		}
 		exportedCount++
 	}
 
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read temporary CSV data: %w", err)
+	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {
 		return fmt.Errorf("failed to write CSV: %w", err)
+	}
+
+	if err := s.publish(exportCtx, exportID, file); err != nil {
+		return err
 	}
 
 	// Emit 100% progress before complete

@@ -2,12 +2,14 @@
 package theme
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -47,75 +49,18 @@ func NewThemeManager(state *core.AppState, configDir string) *ThemeManager {
 
 // ---------- Built-in themes ----------
 
-func (m *ThemeManager) loadBuiltinThemes() {
-	m.themes["mongopal-dark"] = types.Theme{
-		ID:      "mongopal-dark",
-		Name:    "MongoPal Dark",
-		Author:  "MongoPal",
-		Builtin: true,
-		Colors: types.ThemeColors{
-			Background:          "#18181b",
-			Surface:             "#27272a",
-			SurfaceHover:        "#3f3f46",
-			SurfaceActive:       "#52525b",
-			TextDim:             "#71717a",
-			TextMuted:           "#a1a1aa",
-			TextSecondary:       "#d4d4d8",
-			TextLight:           "#e4e4e7",
-			Text:                "#f4f4f5",
-			Border:              "#3f3f46",
-			BorderLight:         "#52525b",
-			BorderHover:         "#71717a",
-			Primary:             "#4CC38A",
-			PrimaryHover:        "#5AD49B",
-			PrimaryMuted:        "#2D7A54",
-			Error:               "#f87171",
-			ErrorDark:           "#7f1d1d",
-			Warning:             "#fbbf24",
-			WarningDark:         "#78350f",
-			Success:             "#4ade80",
-			SuccessDark:         "#14532d",
-			Info:                "#60a5fa",
-			InfoDark:            "#1e3a5f",
-			ScrollbarTrack:      "#27272a",
-			ScrollbarThumb:      "#52525b",
-			ScrollbarThumbHover: "#71717a",
-		},
-	}
+// The webview and browser tests import the same palettes as the desktop host.
+//
+//go:embed builtin.json
+var builtinJSON []byte
 
-	m.themes["mongopal-light"] = types.Theme{
-		ID:      "mongopal-light",
-		Name:    "MongoPal Light",
-		Author:  "MongoPal",
-		Builtin: true,
-		Colors: types.ThemeColors{
-			Background:          "#f4f4f5",
-			Surface:             "#ffffff",
-			SurfaceHover:        "#e4e4e7",
-			SurfaceActive:       "#d4d4d8",
-			TextDim:             "#71717a",
-			TextMuted:           "#52525b",
-			TextSecondary:       "#3f3f46",
-			TextLight:           "#27272a",
-			Text:                "#18181b",
-			Border:              "#d4d4d8",
-			BorderLight:         "#e4e4e7",
-			BorderHover:         "#a1a1aa",
-			Primary:             "#059669",
-			PrimaryHover:        "#047857",
-			PrimaryMuted:        "#a7f3d0",
-			Error:               "#dc2626",
-			ErrorDark:           "#fee2e2",
-			Warning:             "#d97706",
-			WarningDark:         "#fef3c7",
-			Success:             "#16a34a",
-			SuccessDark:         "#dcfce7",
-			Info:                "#2563eb",
-			InfoDark:            "#dbeafe",
-			ScrollbarTrack:      "#e4e4e7",
-			ScrollbarThumb:      "#a1a1aa",
-			ScrollbarThumbHover: "#71717a",
-		},
+func (m *ThemeManager) loadBuiltinThemes() {
+	var builtins []types.Theme
+	if err := json.Unmarshal(builtinJSON, &builtins); err != nil {
+		panic(fmt.Errorf("invalid embedded MongoPal themes: %w", err))
+	}
+	for _, theme := range builtins {
+		m.themes[theme.ID] = theme
 	}
 }
 
@@ -204,17 +149,18 @@ func (m *ThemeManager) GetThemes() []types.Theme {
 	defer m.mu.RUnlock()
 
 	result := make([]types.Theme, 0, len(m.themes))
-	// Builtins first
-	for _, t := range m.themes {
-		if t.Builtin {
-			result = append(result, t)
-		}
+	for _, theme := range m.themes {
+		result = append(result, theme)
 	}
-	for _, t := range m.themes {
-		if !t.Builtin {
-			result = append(result, t)
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Builtin != result[j].Builtin {
+			return result[i].Builtin
 		}
-	}
+		if result[i].Name == result[j].Name {
+			return result[i].ID < result[j].ID
+		}
+		return result[i].Name < result[j].Name
+	})
 	return result
 }
 

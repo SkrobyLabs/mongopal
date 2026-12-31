@@ -7,9 +7,9 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 ## Tech Stack
 - **Desktop**: Wails v3 (match the CLI and `@wailsio/runtime` to `go.mod`)
 - **Backend**: Go 1.26+, mongo-go-driver v1.17
-- **Frontend**: React 18, TypeScript 5.9+, Vite, TailwindCSS
+- **Frontend**: React 18, TypeScript 5.9+, Vite, TailwindCSS, Lucide React
 - **Credentials**: OS Keyring (go-keyring) with encrypted file fallback
-- **Testing**: Vitest (frontend), Go testing + testcontainers (backend)
+- **Testing**: Vitest, Playwright (Chromium and WebKit), native Wails smoke, Go tests and testcontainers
 
 ## Quick File Reference
 
@@ -17,7 +17,10 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 | Purpose | File |
 |---------|------|
 | Thin facade for Wails bindings | `app.go` |
-| App entry point | `main.go` |
+| App entry point | `main.go`, `main_launch.go` |
+| Isolated macOS smoke | `native_smoke_darwin.go`, `scripts/native-smoke.sh` |
+| Browser fixtures, screen journeys and captures | `frontend/e2e/` |
+| Interactive before/after review and proposals | `docs/ui-review/index.html` |
 | Wails config and build tasks | `build/config.yml`, `Taskfile.yml`, `Makefile` |
 | Desktop bindings and events | `frontend/src/desktop.ts`, `frontend/src/events.ts` |
 | Unit tests | `app_test.go` |
@@ -44,22 +47,26 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 | Purpose | File |
 |---------|------|
 | App entry/state | `frontend/src/App.tsx` |
-| Global styles | `frontend/src/index.css` |
+| Global styles and modal focus | `frontend/src/index.css`, `frontend/src/hooks/useDialogFocus.ts` |
+| Shared theme colors | `internal/theme/builtin.json`, `frontend/src/theme.ts` |
+| Workbench shell, welcome, navigation and status | `frontend/src/components/workspace/` |
 | Tailwind config | `frontend/tailwind.config.js` |
 | Centralized Wails type definitions | `frontend/src/types/wails.d.ts` |
 
 ### Components
 | Purpose | File |
 |---------|------|
-| Left sidebar tree (folders, connections) | `frontend/src/components/Sidebar.tsx` |
+| Left sidebar tree (folders, connections) | `frontend/src/components/sidebar/Sidebar.tsx` |
 | Tab bar with drag-reorder | `frontend/src/components/TabBar.tsx` |
 | Collection data view with filters | `frontend/src/components/CollectionView.tsx` |
 | Query execution snapshots and draft buffers | `frontend/src/hooks/useQueryExecution.ts` |
 | Document table display | `frontend/src/components/TableView.tsx` |
 | Document editor (Monaco) | `frontend/src/components/DocumentEditView.tsx` |
+| Schema, index and metrics controls | `frontend/src/components/structure/` |
+| Transfer queue, progress and results | `frontend/src/components/transfers/`, `frontend/src/components/contexts/ExportQueueContext.tsx` |
 | Collection schema analysis | `frontend/src/components/SchemaView.tsx` |
 | Bulk action bar | `frontend/src/components/BulkActionBar.tsx` |
-| Connection form modal (legacy) | `frontend/src/components/ConnectionForm.tsx` |
+| Connection manager | `frontend/src/components/ConnectionManager.tsx` |
 | Advanced connection form (F074) | `frontend/src/components/connection-form/ConnectionFormV2.tsx` |
 | Application settings | `frontend/src/components/Settings.tsx` |
 | Toast notifications + history | `frontend/src/components/NotificationContext.tsx` |
@@ -186,6 +193,13 @@ make test-watch                # Frontend watch mode
 make test-integration          # All integration tests (Docker)
 make test-integration-go       # Go integration only
 make test-integration-frontend # Frontend integration only
+make test-ui                   # Playwright with local fixtures
+make ui-preview                # Interactive sample app on 127.0.0.1:4273
+make ui-capture                # Screenshots from frontend/e2e/screens.mjs
+make ui-review                 # Single-file report in build/bin/MongoPal-review.html
+make test-review               # Check the offline report in both browsers
+make test-native-smoke         # Isolated macOS app
+make test-native-db            # Isolated macOS app and temporary MongoDB (Docker)
 make test-coverage             # All tests with coverage
 make generate         # Regenerate Wails bindings
 make fmt              # Format code

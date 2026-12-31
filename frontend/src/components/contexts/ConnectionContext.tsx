@@ -16,6 +16,9 @@ export interface SavedConnection {
   folderId?: string
   uri: string
   color: string
+  readOnly?: boolean
+  destructiveDelay?: number
+  requireDeleteConfirmation?: boolean
   createdAt: string | Date
 }
 
@@ -147,11 +150,6 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
   // UI state - track multiple simultaneous connections
   const [connectingIds, setConnectingIds] = useState<Set<string>>(new Set())
 
-  // Load saved connections on mount
-  useEffect(() => {
-    loadConnections()
-  }, [])
-
   const loadConnections = useCallback(async (): Promise<void> => {
     try {
       const go = getGo()
@@ -167,6 +165,10 @@ export function ConnectionProvider({ children }: ConnectionProviderProps): React
       console.error('Failed to load connections:', err)
     }
   }, [])
+
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
 
   const connect = useCallback(async (connId: string): Promise<void> => {
     if (connectingIds.has(connId)) return // This connection already in progress

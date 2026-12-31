@@ -49,6 +49,7 @@ interface ExecutedQuery {
   mode: QueryEditorMode
   pageable: boolean
   projection?: string
+  autoProjected?: boolean
   sql?: ReturnType<typeof convertSQL>
 }
 
@@ -243,7 +244,10 @@ export function useQueryExecution({
 
   // Pagination state
   const [skip, setSkip] = useState<number>(0)
-  const [userLimit, setUserLimit] = useState<number>(50)
+  const [userLimit, setUserLimit] = useState<number>(() => {
+    const preferred = loadSettings().queryLimit
+    return Number.isInteger(preferred) && preferred > 0 && preferred <= 500 ? preferred : 50
+  })
   const [total, setTotal] = useState<number>(0)
   const [queryTime, setQueryTime] = useState<number | null>(null)
   const [goToPage, setGoToPage] = useState<string>('')
@@ -324,23 +328,14 @@ export function useQueryExecution({
 
   // Auto-projection info (LDH-03)
   const autoProjectionInfo = useMemo(() => {
-    if (!autoProjectionAppliedRef.current || !collectionProfile) return null
-    const queryProj = parseProjectionFromQuery(query) || (autoProjectionAppliedRef.current !== 'opted-out' ? autoProjectionAppliedRef.current : '')
-    if (!queryProj) return null
+    if (!executedQuery?.autoProjected || !executedQuery.projection || !collectionProfile) return null
     try {
-      const fieldCount = Object.keys(JSON.parse(queryProj)).length
+      const fieldCount = Object.keys(JSON.parse(executedQuery.projection)).length
       return { fieldCount, totalFields: collectionProfile.fieldCount }
     } catch {
       return null
     }
-  }, [query, collectionProfile, executedQuery])
-
-  // Show all fields - strip auto-projection from query (LDH-03)
-  const handleShowAllFields = useCallback(() => {
-    const filter = parseFilterFromQuery(query)
-    setQuery(buildFullQuery(collection, filter))
-    autoProjectionAppliedRef.current = 'opted-out'
-  }, [query, collection])
+  }, [collectionProfile, executedQuery])
 
   // Hydrate only after the desktop store has loaded. The reset effect below is
   // allowed to set defaults first, but autosave stays disabled until this has
@@ -398,10 +393,11 @@ export function useQueryExecution({
     await draftWriteRef.current
   }, [writeQueryDraft])
 
+  const registerFlush = draftStorage?.registerFlush
   useEffect(() => {
-    if (!draftStorage?.loaded || !draftHydratedRef.current || !draftStorage.registerFlush) return
-    return draftStorage.registerFlush(flushPendingQueryDraft)
-  }, [draftStorage?.loaded, draftStorage?.registerFlush, flushPendingQueryDraft])
+    if (!draftStorage?.loaded || !draftHydratedRef.current || !registerFlush) return
+    return registerFlush(flushPendingQueryDraft)
+  }, [draftStorage?.loaded, registerFlush, flushPendingQueryDraft])
 
   // Reset both editor buffers when collection changes (mode is preserved; the
   // active editor shows its mode's fresh default).
@@ -776,6 +772,7 @@ export function useQueryExecution({
           const autoProj = buildAutoProjection(activeProfile)
           if (autoProj) {
             effectiveProjection = autoProj
+            snapshot = { ...snapshot, autoProjected: true }
             autoProjectionAppliedRef.current = autoProj
           }
         }
@@ -951,6 +948,15 @@ export function useQueryExecution({
     getCollectionProfile,
   ])
 
+  // Removing an automatic projection refreshes the displayed results. Preserve
+  // both the executed filter/sort and any newer edits in the query buffer.
+  const handleShowAllFields = useCallback(() => {
+    const previous = executedQueryRef.current
+    if (!previous?.autoProjected || loading || !isConnected) return
+    autoProjectionAppliedRef.current = 'opted-out'
+    void executeSnapshot({ ...previous, projection: '', autoProjected: false }, skip)
+  }, [executeSnapshot, loading, isConnected, skip])
+
   // Only explicit Run reads editor buffers. Page changes use the successful
   // result snapshot, so an unfinished edit can never become a pagination query.
   const executeQuery = useCallback(async (options?: ExecuteQueryOptions): Promise<void> => {
@@ -963,6 +969,7 @@ export function useQueryExecution({
     const snapshot: ExecutedQuery = {
       text, mode: queryMode, pageable: true,
       projection: !changed && autoProjectionAppliedRef.current !== 'opted-out' ? previous?.projection : undefined,
+      autoProjected: !changed && autoProjectionAppliedRef.current !== 'opted-out' && previous?.autoProjected,
     }
     return executeSnapshot(snapshot, requestSkip)
   }, [query, sqlQuery, queryMode, skip, limit, executeSnapshot])

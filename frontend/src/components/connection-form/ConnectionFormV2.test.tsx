@@ -1,17 +1,8 @@
-/**
- * ConnectionFormV2 Tests
- *
- * NOTE: Some tests are currently failing due to complex DOM queries and conditional rendering.
- * TODO: Refine test selectors and add data-testid attributes to improve test reliability.
- *
- * Current status: 17/27 tests passing (63%)
- * - All core functionality tests pass
- * - Some edge case tests need refinement
- */
-
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { ConnectionFormV2 } from './ConnectionFormV2'
+import type { WailsAppBindings } from '../../types/wails'
+import { DEFAULT_FORM_DATA } from './ConnectionFormTypes'
 
 // Mock connection type
 interface MockSavedConnection {
@@ -30,11 +21,11 @@ const mockTestConnection = vi.fn()
 beforeEach(() => {
   vi.clearAllMocks()
   // Partial mock of Wails bindings for testing
-  ;(window as any).go = {
+  window.go = {
     main: {
       App: {
         TestConnection: mockTestConnection,
-      },
+      } as unknown as WailsAppBindings,
     },
   }
 })
@@ -71,12 +62,14 @@ describe('ConnectionFormV2', () => {
       expect(screen.getByText('Appearance')).toBeInTheDocument()
     })
 
-    it('shows Edit Connection when editing', () => {
+    it('shows Edit Connection when editing', async () => {
+      window.go!.main!.App!.GetExtendedConnection = vi.fn().mockResolvedValue({ ...mockConnection, mongoUri: mockConnection.uri })
       const onSave = vi.fn()
       const onCancel = vi.fn()
       render(<ConnectionFormV2 connection={mockConnection} folders={mockFolders} onSave={onSave} onCancel={onCancel} />)
 
       expect(screen.getByText('Edit Connection')).toBeInTheDocument()
+      expect(await screen.findByTestId('connection-name')).toHaveValue(mockConnection.name)
     })
 
     it('displays form tabs', () => {
@@ -589,5 +582,122 @@ describe('ConnectionFormV2', () => {
         expect(screen.getByText(/mongodb:\/\/testuser@/)).toBeInTheDocument()
       })
     })
+  })
+})
+
+describe('Editing safely', () => {
+  it('uses current metadata after a move or duplicate and preserves stored secrets without revealing them', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const stored = {
+      ...DEFAULT_FORM_DATA, id: 'old-id', name: 'Old', folderId: 'folder1',
+      hosts: [{ host: 'cluster', port: 27017 }], username: 'owner', password: 'old-password',
+      authMechanism: 'scram-sha-256', sshEnabled: true, sshHost: 'ssh', sshUser: 'admin',
+      sshPassword: 'old-password', socks5Enabled: true, socks5RequiresAuth: true, socks5Host: 'proxy', socks5User: 'user',
+    }
+    window.go!.main!.App!.GetExtendedConnection = vi.fn().mockResolvedValue({
+      ...mockConnection, readOnly: true, folderId: 'folder2', mongoUri: 'mongodb://owner:password@cluster/',
+      sshEnabled: true, sshPassword: 'ssh-secret', socks5Enabled: true, socks5Password: 'proxy-secret',
+      destructiveDelay: 5, requireDeleteConfirmation: true, formData: JSON.stringify(stored),
+    })
+    render(<ConnectionFormV2 folders={mockFolders} connection={mockConnection} onSave={onSave} onCancel={vi.fn()} />)
+    expect(await screen.findByTestId('connection-name')).toHaveValue('Test Connection')
+    expect(screen.getByLabelText('Folder')).toHaveValue('folder2')
+    fireEvent.click(screen.getByText('Network'))
+    expect(screen.getByLabelText('SSH Password')).toHaveValue('')
+    expect(screen.getByLabelText('Proxy Password')).toHaveValue('')
+    fireEvent.click(screen.getByText('Authentication'))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(document.body.innerHTML).not.toMatch(/old-password|ssh-secret|proxy-secret/)
+    fireEvent.click(screen.getByText('Save Connection'))
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      id: 'conn1', name: 'Test Connection', folderId: 'folder2',
+      sshPassword: '', socks5Password: '', readOnly: true, destructiveDelay: 5, requireDeleteConfirmation: true,
+    })
+  })
+
+  it('keeps the save action disabled if an existing connection fails to load', async () => {
+    const onSave = vi.fn()
+    window.go!.main!.App!.GetExtendedConnection = vi.fn().mockRejectedValue(new Error('mongodb://admin:danger@host'))
+    render(<ConnectionFormV2 folders={mockFolders} connection={mockConnection} onSave={onSave} onCancel={vi.fn()} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load this connection')
+    expect(document.body.textContent).not.toContain('danger')
+    expect(screen.getByText('Save Connection')).toBeDisabled()
+    fireEvent.keyDown(window, { key: 's', metaKey: true })
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('keeps access controls synchronized and saves the selected safeguards', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    render(<ConnectionFormV2 folders={mockFolders} onSave={onSave} onCancel={vi.fn()} />)
+    fireEvent.change(screen.getByTestId('connection-name'), { target: { value: 'Read Replica' } })
+    fireEvent.click(screen.getByText('Safety'))
+    fireEvent.change(screen.getByLabelText('Connection access'), { target: { value: 'read' } })
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Require typing/ }))
+    fireEvent.click(screen.getByText('Appearance'))
+    expect(screen.getByRole('checkbox', { name: /Read-Only Mode/ })).toBeChecked()
+    expect(screen.getByText('Read-only')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Blue' }))
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: 'folder2' } })
+    fireEvent.click(screen.getByText('Save Connection'))
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      color: '#3B82F6', readOnly: true, requireDeleteConfirmation: true, destructiveDelay: 4, folderId: 'folder2',
+    })
+  })
+
+  it('does not test or save a canceled URI draft and only dismisses the nested overlay on Escape', async () => {
+    const onCancel = vi.fn()
+    const onSave = vi.fn()
+    mockTestConnection.mockResolvedValue({ success: true })
+    render(<ConnectionFormV2 folders={mockFolders} onSave={onSave} onCancel={onCancel} />)
+    fireEvent.change(screen.getByTestId('connection-name'), { target: { value: 'Local' } })
+    fireEvent.click(screen.getByText('URI'))
+    fireEvent.click(screen.getByText('Import from URI...'))
+    fireEvent.change(screen.getByPlaceholderText(/mongodb:\/\//), { target: { value: 'mongodb://remote' } })
+    fireEvent.keyDown(window, { key: 's', metaKey: true })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onSave).not.toHaveBeenCalled()
+    expect(onCancel).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Test Connection'))
+    await screen.findByText('Connection successful')
+    expect(mockTestConnection).toHaveBeenCalledWith(expect.stringContaining('localhost'), '')
+  })
+
+  it('redacts URI-bearing test errors and hints and clears them on the next edit', async () => {
+    mockTestConnection.mockResolvedValue({
+      success: false, error: 'Failure mongodb://admin:bad-password@server', hint: 'password=hidden-value',
+    })
+    render(<ConnectionFormV2 folders={mockFolders} onSave={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.click(screen.getByText('Test Connection'))
+    await screen.findByText('Connection failed')
+    expect(document.body.textContent).not.toMatch(/bad-password|hidden-value/)
+    fireEvent.change(screen.getByTestId('connection-name'), { target: { value: 'Changed' } })
+    expect(screen.queryByText('Connection failed')).not.toBeInTheDocument()
+  })
+
+  it('opens the relevant section and focuses a hidden field when reviewing validation', async () => {
+    render(<ConnectionFormV2 folders={mockFolders} onSave={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.change(screen.getByTestId('connection-name'), { target: { value: 'Local' } })
+    fireEvent.click(screen.getByTestId('advanced-toggle'))
+    fireEvent.click(screen.getByText('Network'))
+    fireEvent.click(screen.getByTestId('ssh-enabled'))
+    fireEvent.click(screen.getByTestId('advanced-toggle'))
+    fireEvent.click(screen.getByText('Safety'))
+    fireEvent.click(screen.getByText('Jump to first error'))
+    await waitFor(() => expect(screen.getByTestId('ssh-host')).toHaveFocus())
+    expect(screen.getByTestId('ssh-host')).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('supports all six sections via Home, End and the arrow keys', () => {
+    render(<ConnectionFormV2 folders={mockFolders} onSave={vi.fn()} onCancel={vi.fn()} />)
+    const tabs = screen.getByRole('tablist')
+    fireEvent.keyDown(tabs, { key: 'End' })
+    expect(screen.getByRole('tab', { name: 'Appearance' })).toHaveFocus()
+    fireEvent.keyDown(tabs, { key: 'ArrowLeft' })
+    expect(screen.getByRole('tab', { name: 'Safety' })).toHaveFocus()
+    fireEvent.keyDown(tabs, { key: 'Home' })
+    expect(screen.getByRole('tab', { name: /Connection/ })).toHaveFocus()
   })
 })

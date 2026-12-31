@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { NotificationProvider, useNotification, NotificationHistoryButton, NotificationHistoryDrawer, NotifyFunctions, NotificationHistoryEntry } from './NotificationContext'
 
 // Context type for test consumer callback
@@ -276,7 +277,8 @@ describe('NotificationContext', () => {
       )
 
       fireEvent.click(screen.getByText('Error'))
-      fireEvent.click(screen.getByTitle('Copy error message'))
+      await act(async () => { fireEvent.click(screen.getByTitle('Copy error message')) })
+      expect(screen.getByTitle('Copied')).toBeInTheDocument()
 
       expect(mockClipboard.writeText).toHaveBeenCalledWith('Error message')
     })
@@ -284,18 +286,18 @@ describe('NotificationContext', () => {
 
   describe('notification container', () => {
     it('does not render container when no notifications', () => {
-      const { container } = render(
+      render(
         <NotificationProvider>
           <TestConsumer />
         </NotificationProvider>
       )
 
       // The notification container should not be in the DOM
-      expect(container.querySelector('.fixed.bottom-4')).not.toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument()
     })
 
     it('renders container when notifications exist', () => {
-      const { container } = render(
+      render(
         <NotificationProvider>
           <TestConsumer />
         </NotificationProvider>
@@ -304,7 +306,7 @@ describe('NotificationContext', () => {
       fireEvent.click(screen.getByText('Info'))
 
       // The notification container should be in the DOM
-      expect(container.querySelector('.fixed.bottom-4')).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Notifications' })).toBeInTheDocument()
     })
   })
 
@@ -468,6 +470,133 @@ describe('NotificationContext', () => {
       expect(context!.notificationHistory).toHaveLength(0)
       expect(context!.unreadCount).toBe(0)
     })
+  })
+
+  it('archives a grouped toast once in StrictMode and keeps silent messages out of history', () => {
+    let context!: TestContext
+    render(
+      <StrictMode>
+        <NotificationProvider>
+          <TestConsumer onMount={ctx => { context = ctx }} />
+          <NotificationHistoryButton />
+          <NotificationHistoryDrawer />
+        </NotificationProvider>
+      </StrictMode>
+    )
+    act(() => {
+      context.notify.warning('Offline')
+      context.notify.warning('Offline')
+      context.notify.warning('Offline', { silent: true })
+      context.notify.error('Failure')
+    })
+    fireEvent.click(screen.getByText('Clear all (3)'))
+    expect(context.notificationHistory).toHaveLength(2)
+    expect(context.notificationHistory[0].message).toBe('Failure')
+    expect(context.notificationHistory[1]).toMatchObject({ message: 'Offline', count: 2 })
+    expect(context.unreadCount).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: /Notification history/ }))
+    expect(screen.getByText('2×')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Past notifications' }).querySelectorAll('time')).toHaveLength(2)
+    expect(context.unreadCount).toBe(0)
+  })
+
+  it('pauses timeouts during keyboard interaction and preserves the elapsed time across other toasts', () => {
+    render(<NotificationProvider><TestConsumer /></NotificationProvider>)
+    fireEvent.click(screen.getByText('Info'))
+    act(() => vi.advanceTimersByTime(3000))
+    fireEvent.click(screen.getByText('Error'))
+    const dismissInfo = screen.getAllByTitle('Dismiss')[0]
+    fireEvent.focus(dismissInfo)
+    act(() => vi.advanceTimersByTime(7000))
+    expect(screen.getByText('Info message')).toBeInTheDocument()
+    fireEvent.blur(dismissInfo)
+    act(() => vi.advanceTimersByTime(2000))
+    expect(screen.queryByText('Info message')).not.toBeInTheDocument()
+    expect(screen.queryByText('Error message')).not.toBeInTheDocument()
+  })
+
+  it('places feedback from modal controls in the dialog flow without submitting a surrounding form', () => {
+    let context!: TestContext
+    const submit = vi.fn()
+    render(
+      <NotificationProvider>
+        <form aria-modal="true" role="dialog" aria-label="Edit" onSubmit={submit}>
+          <button type="button" onClick={() => context.notify.error('Unable to save')}>Save</button>
+        </form>
+        <TestConsumer onMount={ctx => { context = ctx }} />
+      </NotificationProvider>
+    )
+    fireEvent.click(screen.getByText('Success'))
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.queryByText('Success message')).not.toBeInTheDocument()
+    const save = modal.getByText('Save')
+    save.focus()
+    fireEvent.click(save)
+    expect(modal.getByRole('alert')).toHaveTextContent('Unable to save')
+    fireEvent.click(modal.getByTitle('Dismiss'))
+    expect(submit).not.toHaveBeenCalled()
+    expect(modal.queryByRole('alert')).not.toBeInTheDocument()
+    expect(context.notificationHistory[0].message).toBe('Unable to save')
+  })
+
+  it('surfaces a new dialog error immediately when the toast stack is full', () => {
+    let context!: TestContext
+    render(
+      <NotificationProvider>
+        <div aria-modal="true" role="dialog" aria-label="Edit">
+          <button onClick={() => context.notify.error('Unable to save')}>Save</button>
+        </div>
+        <TestConsumer onMount={ctx => { context = ctx }} />
+      </NotificationProvider>
+    )
+    act(() => {
+      for (let i = 1; i <= 4; i++) context.notify.info('Operation ' + i)
+    })
+    const modal = within(screen.getByRole('dialog'))
+    const save = modal.getByText('Save')
+    save.focus()
+    fireEvent.click(save)
+    expect(modal.getByRole('alert')).toHaveTextContent('Unable to save')
+    fireEvent.click(modal.getByTitle('Dismiss'))
+    expect(screen.getByText('Operation 1')).toBeInTheDocument()
+    expect(screen.getByText('Operation 4')).toBeInTheDocument()
+  })
+
+  it('moves focus into history and returns it to the bell on Escape', () => {
+    render(<NotificationProvider><NotificationHistoryButton /><NotificationHistoryDrawer /></NotificationProvider>)
+    const bell = screen.getByRole('button', { name: 'Notification history' })
+    fireEvent.click(bell)
+    expect(bell).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTitle('Close')).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(bell).toHaveFocus()
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('includes active messages on opening and receives new entries without incrementing the unread count', () => {
+    let context!: TestContext
+    render(
+      <NotificationProvider>
+        <TestConsumer onMount={ctx => { context = ctx }} />
+        <NotificationHistoryButton />
+        <NotificationHistoryDrawer />
+      </NotificationProvider>
+    )
+    act(() => {
+      context.notify.info('Visible message')
+      context.notify.success('Temporary message', { silent: true })
+      context.notify.warning('Persistent', { dismissible: false, duration: 0 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Notification history' }))
+    const history = within(screen.getByRole('dialog', { name: 'Notification History' }))
+    expect(history.getByText('Visible message')).toBeInTheDocument()
+    expect(history.queryByText('Temporary message')).not.toBeInTheDocument()
+    act(() => { context.notify.error('New entry') })
+    expect(history.getByText('New entry')).toBeInTheDocument()
+    expect(context.unreadCount).toBe(0)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByText('Persistent')).toBeInTheDocument()
+    expect(context.notificationHistory).toHaveLength(2)
   })
 
   describe('NotificationHistoryButton', () => {
@@ -664,7 +793,7 @@ describe('NotificationContext', () => {
       expect(screen.queryByText('Notification History')).not.toBeInTheDocument()
     })
 
-    it('shows copy button on history entry hover', () => {
+    it('keeps the copy button available for keyboard users', () => {
       render(
         <NotificationProvider>
           <TestConsumer />
@@ -681,11 +810,10 @@ describe('NotificationContext', () => {
       fireEvent.click(screen.getByTitle(/Notification history/))
 
       // The copy button should exist in the history entry
-      // It appears on hover via CSS, but should be in the DOM
       expect(screen.getByTitle('Copy message')).toBeInTheDocument()
     })
 
-    it('copies history entry message to clipboard when copy button clicked', () => {
+    it('copies history entry message to clipboard when copy button clicked', async () => {
       const mockWriteText = vi.fn().mockResolvedValue(undefined)
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText: mockWriteText },
@@ -709,7 +837,8 @@ describe('NotificationContext', () => {
       fireEvent.click(screen.getByTitle(/Notification history/))
 
       // Click copy button
-      fireEvent.click(screen.getByTitle('Copy message'))
+      await act(async () => { fireEvent.click(screen.getByTitle('Copy message')) })
+      expect(screen.getByTitle('Copied')).toBeInTheDocument()
 
       expect(mockWriteText).toHaveBeenCalledWith('Info message')
     })

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react'
 import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
 import ExportManager from './ExportManager'
-import ImportDialog from './ImportDialog'
+import ImportDialog, { type ImportDialogProps } from './ImportDialog'
 
 // Event handlers storage
 const eventHandlerMap: Record<string, ((data: unknown) => void)[]> = {}
@@ -159,18 +159,7 @@ afterEach(() => {
   delete (window as unknown as { go?: unknown }).go
 })
 
-interface RenderProps {
-  open?: boolean
-  connectionId?: string
-  connectionName?: string
-  databaseName?: string
-  onClose?: Mock
-  onHide?: Mock
-  onComplete?: Mock
-  onZipDetected?: Mock
-}
-
-const renderDialog = (props: RenderProps = {}) => {
+const renderDialog = (props: Partial<ImportDialogProps> = {}) => {
   const defaultProps = {
     open: true,
     connectionId: 'conn1',
@@ -213,8 +202,9 @@ const ImportTransferHarness = (): React.ReactElement => {
 
 describe('ImportDialog', () => {
   describe('initial state', () => {
-    it('renders the select step with file selection options', () => {
+    it('renders the select step with file selection options', async () => {
       renderDialog()
+      await screen.findByText('Select Folder...')
       expect(screen.getByText('Import')).toBeInTheDocument()
       expect(screen.getByText('Choose File...')).toBeInTheDocument()
     })
@@ -229,25 +219,27 @@ describe('ImportDialog', () => {
     it('does not show folder option when mongorestore unavailable', async () => {
       mockCheckToolAvailability.mockResolvedValue({ mongodump: false, mongorestore: false })
       renderDialog()
-      // Wait for tool check to complete
-      await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+      await screen.findByText('BSON archives require mongorestore.')
       expect(screen.queryByText('Select Folder...')).not.toBeInTheDocument()
     })
 
-    it('closes on Cancel click', () => {
+    it('closes on Cancel click', async () => {
       const { onClose } = renderDialog()
+      await screen.findByText('Select Folder...')
       fireEvent.click(screen.getByText('Cancel'))
       expect(onClose).toHaveBeenCalled()
     })
 
-    it('closes on Escape key', () => {
+    it('closes on Escape key', async () => {
       const { onClose } = renderDialog()
+      await screen.findByText('Select Folder...')
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(onClose).toHaveBeenCalled()
     })
 
-    it('ignores Escape while hidden', () => {
+    it('ignores Escape while hidden', async () => {
       const { onClose } = renderDialog({ open: false })
+      await act(async () => { await mockCheckToolAvailability.mock.results[0].value })
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(onClose).not.toHaveBeenCalled()
     })
@@ -913,5 +905,156 @@ describe('ImportDialog', () => {
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(onClose).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('Import safety and file options', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const choose = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose File...' }))
+    fireEvent.change(await screen.findByLabelText('Target Collection'), { target: { value: 'users' } })
+  }
+
+  it.each([
+    { readOnly: true, status: 'Read-only' },
+    { connected: false, status: 'Disconnected' },
+  ])('blocks files and folders when $status', async ({ status, ...access }) => {
+    renderDialog(access)
+    expect(screen.getByText(status)).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Select Folder...' })).toBeDisabled()
+    expect(button('Choose File...')).toBeDisabled()
+    fireEvent.click(button('Choose File...'))
+    expect(mockGetImportFilePath).not.toHaveBeenCalled()
+  })
+
+  it('rescans a CSV for the selected delimiter and passes identical options to preview and import', async () => {
+    mockGetImportFilePath.mockResolvedValue('/tmp/data.csv')
+    mockDetectFileFormat.mockResolvedValue('csv')
+    mockPreviewCSVFile.mockResolvedValueOnce(makeCSVPreview()).mockResolvedValueOnce({
+      ...makeCSVPreview(), headers: ['sku', 'quantity'], sampleRows: [['BOX', '3']], totalRows: 1,
+    })
+    renderDialog({ databaseName: 'testdb', protection: { requireDeleteConfirmation: true } })
+    await choose()
+    fireEvent.change(screen.getByLabelText('Delimiter'), { target: { value: ';' } })
+    expect(await screen.findByRole('columnheader', { name: 'sku' })).toBeVisible()
+    expect(mockPreviewCSVFile).toHaveBeenLastCalledWith({ filePath: '/tmp/data.csv', delimiter: ';', maxRows: 10 })
+    fireEvent.click(screen.getByLabelText('First row is header'))
+    fireEvent.click(screen.getByLabelText('Infer types'))
+    expect(screen.getByRole('columnheader', { name: 'field_0' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: 'sku' })).toBeVisible()
+    expect(screen.getByText('2 rows')).toBeVisible()
+    fireEvent.click(button('Preview Changes'))
+    expect(await screen.findByText('Will Insert')).toBeVisible()
+    expect(screen.getByText(/No data changed/)).toBeVisible()
+    const options = { filePath: '/tmp/data.csv', delimiter: ';', hasHeaders: false, typeInference: false, mode: 'skip' }
+    expect(mockDryRunImportCSV).toHaveBeenCalledWith('conn1', 'testdb', 'users', options)
+    expect(mockImportCSV).not.toHaveBeenCalled()
+    fireEvent.click(button('Import'))
+    expect(await screen.findByText('Import Complete')).toBeVisible()
+    expect(mockImportCSV).toHaveBeenCalledWith('conn1', 'testdb', 'users', options)
+  })
+
+  it('does not permit a cancelled JSON preview to authorize a later write', async () => {
+    let resolvePreview!: (result: unknown) => void
+    mockDryRunImportJSON.mockImplementation(() => new Promise(resolve => { resolvePreview = resolve }))
+    renderDialog({ databaseName: 'testdb' })
+    await choose()
+    fireEvent.click(button('Preview Changes'))
+    fireEvent.click(button('Cancel'))
+    expect(mockCancelImport).toHaveBeenCalledOnce()
+    fireEvent.change(screen.getByLabelText('Target Collection'), { target: { value: 'orders' } })
+    expect(button('Preview Changes')).toBeDisabled()
+    await act(async () => resolvePreview(makeImportResult()))
+    expect(button('Preview Changes')).toBeEnabled()
+    expect(screen.queryByText('Will Insert')).not.toBeInTheDocument()
+    expect(mockImportJSON).not.toHaveBeenCalled()
+  })
+
+  it('requires the configured DELETE prompt for replacement and shows the reviewed namespace and count', async () => {
+    mockDryRunImportJSON.mockResolvedValue(makeImportResult({ documentsDropped: 374 }))
+    renderDialog({ databaseName: 'testdb', protection: { requireDeleteConfirmation: true } })
+    await choose()
+    fireEvent.click(screen.getByLabelText('Override (Drop & Replace)'))
+    fireEvent.click(button('Preview Changes'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Drop & Import' }))
+    const modal = within(screen.getByRole('alertdialog'))
+    expect(modal.getByText('testdb.users')).toBeVisible()
+    expect(modal.getByText(/374 documents/)).toBeVisible()
+    const confirm = modal.getByRole('button', { name: 'Drop & Import' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(modal.getByRole('textbox'), { target: { value: 'delete' } })
+    expect(confirm).toBeDisabled()
+    expect(mockImportJSON).not.toHaveBeenCalled()
+    fireEvent.change(modal.getByRole('textbox'), { target: { value: 'DELETE' } })
+    fireEvent.click(confirm)
+    expect(await screen.findByText('Import Complete')).toBeVisible()
+    expect(mockImportJSON).toHaveBeenCalledWith('conn1', 'testdb', 'users', { filePath: '/tmp/data.json', mode: 'override' })
+  })
+
+  it('requires successful scans for selected archives and limits destructive restore to the reviewed names', async () => {
+    mockPreviewArchive.mockRejectedValueOnce(new Error('Corrupt archive'))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Select Folder...' }))
+    expect(await screen.findByText('Corrupt archive')).toBeVisible()
+    expect(button('Next')).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'testdb.archive' }))
+    fireEvent.click(button('Next'))
+    expect(screen.getByText('1 collection in 1 database')).toBeVisible()
+    fireEvent.click(screen.getByLabelText('Drop existing collections before import'))
+    fireEvent.click(button('Drop & Import'))
+    const modal = within(screen.getByRole('alertdialog'))
+    expect(modal.getByText('analytics.events')).toBeVisible()
+    expect(mockImportWithMongorestore).not.toHaveBeenCalled()
+    fireEvent.click(modal.getByRole('button', { name: 'Drop & Import' }))
+    expect(await screen.findByText('Import Complete')).toBeVisible()
+    expect(mockImportWithMongorestore).toHaveBeenCalledWith('conn1', {
+      inputPath: '/tmp/dump', drop: true, files: ['analytics.archive'], nsInclude: ['analytics.events'],
+    })
+  })
+
+  it('limits concurrent native archive previews and stops scheduling when the source changes', async () => {
+    mockScanImportDir.mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ name: i + '.archive', size: 200 })))
+    const pending: ((value: unknown) => void)[] = []
+    mockPreviewArchive.mockImplementation(() => new Promise(resolve => pending.push(resolve)))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Select Folder...' }))
+    await screen.findByText('9.archive')
+    expect(mockPreviewArchive).toHaveBeenCalledTimes(2)
+    expect(button('Next')).toBeDisabled()
+    await act(async () => { pending[0](makeArchivePreview()) })
+    expect(mockPreviewArchive).toHaveBeenCalledTimes(3)
+    fireEvent.click(button('Choose File...'))
+    await screen.findByText('data.json')
+    await act(async () => { pending.slice(1).forEach(resolve => resolve(makeArchivePreview())) })
+    expect(mockPreviewArchive).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText('9.archive')).not.toBeInTheDocument()
+  })
+
+  it('retains confirmed inserts when the native service rejects a later batch', async () => {
+    const message = 'Document failed validation'
+    const partialResult = makeImportResult({ documentsInserted: 27, documentsFailed: 1, errors: [message] })
+    mockImportJSON.mockRejectedValue(Object.assign(new Error(message), { cause: { importFailure: { partialResult } } }))
+    renderDialog({ databaseName: 'testdb' })
+    await choose()
+    fireEvent.click(button('Preview Changes'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    expect(await screen.findByText('Import Completed with Errors')).toBeVisible()
+    expect(screen.getByText('27')).toBeVisible()
+    expect(screen.getByText(message)).toBeVisible()
+    expect(mockImportJSON).toHaveBeenCalledOnce()
+  })
+
+  it('retains partial results with missing error arrays and masks connection URIs in diagnostics', async () => {
+    mockImportJSON.mockResolvedValue(makeImportResult({
+      errors: null,
+      databases: [{ name: 'testdb', collections: [{ name: 'users', indexErrors: ['mongodb://user:password@host failed'] }] }],
+    }))
+    renderDialog({ databaseName: 'testdb' })
+    await choose()
+    fireEvent.click(button('Preview Changes'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    expect(await screen.findByText('Import Completed with Errors')).toBeVisible()
+    expect(screen.getByText(/testdb.users · \[MongoDB connection\] failed/)).toBeVisible()
+    expect(screen.queryByText(/password/)).not.toBeInTheDocument()
   })
 })

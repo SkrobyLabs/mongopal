@@ -1,73 +1,12 @@
-import { useState, useEffect, useRef, ChangeEvent, ReactNode, JSX } from 'react'
-import { useDebug, CATEGORY_COLORS, DEBUG_SOURCE, DebugLogEntry, DebugCategory, DebugSource } from './contexts/DebugContext'
-import { useTheme, UI_FONTS, MONO_FONTS } from './contexts/ThemeContext'
-
-// ============================================================================
-// Icon Props and Components
-// ============================================================================
-
-interface IconProps {
-  className?: string
-}
-
-const CheckIcon = ({ className = "w-4 h-4" }: IconProps): JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-  </svg>
-)
-
-const CloseIcon = ({ className = "w-4 h-4" }: IconProps): JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
-
-// Tab icons
-const GeneralIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
-  </svg>
-)
-
-const EditorIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-  </svg>
-)
-
-const SafetyIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-  </svg>
-)
-
-const DeveloperIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-  </svg>
-)
-
-const AppearanceIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01" />
-  </svg>
-)
-
-const LargeDocIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-  </svg>
-)
-
-const AIIcon = (): JSX.Element => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
-  </svg>
-)
-
-// ============================================================================
-// Settings Types and Defaults
-// ============================================================================
+import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import {
+  Braces, Check, ChevronRight, Contrast, Copy, Download, FileText, LockKeyhole,
+  RotateCcw, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Sparkles, Terminal,
+} from 'lucide-react'
+import { useDebug, DEBUG_SOURCE, type DebugLogEntry } from './contexts/DebugContext'
+import PreferencesDialog from './PreferencesDialog'
+import SettingsAppearance from './SettingsAppearance'
+import ConfirmDialog from './ConfirmDialog'
 
 export interface AppSettings {
   queryLimit: number
@@ -111,941 +50,532 @@ const defaultSettings: AppSettings = {
 
 const STORAGE_KEY = 'mongopal-settings'
 
+const pageSizes = [10, 25, 50, 100, 200, 500]
+const timeouts = [0, 15, 30, 60, 120, 300]
+
+const limits = [
+  {
+    key: 'ldhWarningThresholdKB', label: 'Average document size', unit: 'KB', min: 64, max: 16384,
+    help: 'Warn when documents exceed this size on average.',
+  },
+  {
+    key: 'ldhFieldCountThreshold', label: 'Field count threshold', unit: 'fields', min: 10, max: 500,
+    help: 'Apply a projection above this many top-level fields.',
+  },
+  {
+    key: 'ldhMaxVisibleColumns', label: 'Max visible columns', unit: 'columns', min: 5, max: 500,
+    help: 'Use Columns to reveal additional fields in the table.',
+  },
+  {
+    key: 'ldhMaxPagePayloadMB', label: 'Max page payload', unit: 'MB', min: 1, max: 100,
+    help: 'Reduce page size to stay within this estimate.',
+  },
+  {
+    key: 'ldhArrayDisplayLimit', label: 'Array display limit', unit: 'items', min: 5, max: 1000,
+    help: 'Limit array previews when hovering over table cells.',
+  },
+  {
+    key: 'ldhResponseSizeWarningMB', label: 'Response size warning', unit: 'MB', min: 1, max: 100,
+    help: 'Warn before a query exceeds this estimated size.',
+  },
+] as const
+
 export function loadSettings(): AppSettings {
+  const settings = { ...defaultSettings }
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) {
-      return { ...defaultSettings, ...JSON.parse(saved) }
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (!stored) return settings
+    const saved = JSON.parse(stored)
+    if (!saved || typeof saved !== 'object') return settings
+    // Keep unexpected keys (including any credentials) out of saved preferences.
+    for (const key of ['autoFormat', 'confirmDelete', 'wordWrap', 'showLineNumbers', 'freezeIdColumn', 'aiEnabled'] as const) {
+      if (typeof saved[key] === 'boolean') settings[key] = saved[key]
+    }
+    if (pageSizes.includes(saved.queryLimit)) settings.queryLimit = saved.queryLimit
+    if (timeouts.includes(saved.queryTimeout)) settings.queryTimeout = saved.queryTimeout
+    if (saved.aiModel === 'sonnet' || saved.aiModel === 'haiku') settings.aiModel = saved.aiModel
+    for (const { key, min, max } of limits) {
+      if (Number.isInteger(saved[key]) && saved[key] >= min && saved[key] <= max) settings[key] = saved[key]
     }
   } catch (err) {
     console.error('Failed to load settings:', err)
   }
-  return defaultSettings
+  return settings
 }
 
-export function saveSettings(settings: AppSettings): void {
+export function saveSettings(settings: AppSettings): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+    window.dispatchEvent(new Event('mongopal-settings-changed'))
+    return true
   } catch (err) {
     console.error('Failed to save settings:', err)
+    return false
   }
 }
 
-// ============================================================================
-// Tab Button Component
-// ============================================================================
-
-export interface TabButtonProps {
-  active: boolean
-  onClick: () => void
-  icon: ReactNode
-  label: string
+interface TabContentProps {
+  settings: AppSettings
+  onChange: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void
 }
 
-function TabButton({ active, onClick, icon, label }: TabButtonProps): JSX.Element {
-  return (
-    <button
-      className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors w-full text-left ${
-        active
-          ? 'bg-surface-hover text-text'
-          : 'text-text-muted hover:text-text-light hover:bg-surface'
-      }`}
-      onClick={onClick}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  )
-}
-
-// ============================================================================
-// Toggle Setting Component
-// ============================================================================
-
-export interface ToggleSettingProps {
+interface ToggleSettingProps {
   checked: boolean
-  onChange: (e: ChangeEvent<HTMLInputElement>) => void
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void
   label: string
-  description?: string
+  description: string
 }
 
-function ToggleSetting({ checked, onChange, label, description }: ToggleSettingProps): JSX.Element {
+function ToggleSetting({ checked, onChange, label, description }: ToggleSettingProps) {
+  const id = useId()
   return (
-    <label className="flex items-start gap-3 cursor-pointer py-2">
-      <input
-        type="checkbox"
-        className="w-4 h-4 mt-0.5 rounded bg-surface-hover border-border-light text-primary focus:ring-primary flex-shrink-0"
-        checked={checked}
-        onChange={onChange}
-      />
-      <div>
-        <span className="text-sm text-text-light">{label}</span>
-        {description && <p className="text-xs text-text-dim mt-0.5">{description}</p>}
-      </div>
+    <label className="settings-row cursor-pointer">
+      <span>
+        <strong id={id}>{label}</strong>
+        <span id={id + '-help'} className="settings-help">{description}</span>
+      </span>
+      <input type="checkbox" className="settings-switch" checked={checked} onChange={onChange}
+        aria-labelledby={id} aria-describedby={id + '-help'} />
     </label>
   )
 }
 
-// ============================================================================
-// Select Setting Component
-// ============================================================================
-
-export interface SelectOption {
-  value: number
-  label: string
-}
-
-export interface SelectSettingProps {
-  label: string
-  description?: string
-  value: number
-  onChange: (e: ChangeEvent<HTMLSelectElement>) => void
-  options: SelectOption[]
-}
-
-function SelectSetting({ label, description, value, onChange, options }: SelectSettingProps): JSX.Element {
+function GeneralTab({ settings, onChange }: TabContentProps) {
+  const limit = useId()
+  const timeout = useId()
   return (
-    <div className="py-2">
-      <label className="block text-sm text-text-light mb-1.5">{label}</label>
-      <select
-        className="input w-full"
-        value={value}
-        onChange={onChange}
-      >
-        {options.map(opt => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
-      {description && <p className="text-xs text-text-dim mt-1.5">{description}</p>}
+    <div className="space-y-5">
+      <div className="settings-field">
+        <label htmlFor={limit}>Default query limit</label>
+        <select id={limit} className="input" value={settings.queryLimit} aria-describedby={limit + '-help'}
+          onChange={event => onChange('queryLimit', Number(event.target.value))}>
+          {pageSizes.map(size => <option key={size} value={size}>{size} documents</option>)}
+        </select>
+        <p id={limit + '-help'} className="settings-help">Documents per page in new collection tabs.</p>
+      </div>
+      <div className="settings-field">
+        <label htmlFor={timeout}>Query timeout</label>
+        <select id={timeout} className="input" value={settings.queryTimeout} aria-describedby={timeout + '-help'}
+          onChange={event => onChange('queryTimeout', Number(event.target.value))}>
+          {timeouts.map(seconds => (
+            <option key={seconds} value={seconds}>
+              {seconds === 0 ? 'No timeout' : seconds < 60 ? seconds + ' seconds' : seconds === 60 ? '1 minute' : seconds / 60 + ' minutes'}
+            </option>
+          ))}
+        </select>
+        <p id={timeout + '-help'} className="settings-help">Cancel queries that run longer than this.</p>
+      </div>
     </div>
   )
 }
 
-// ============================================================================
-// Tab Content Components
-// ============================================================================
-
-type SettingKey = keyof AppSettings
-type SettingValue = AppSettings[SettingKey]
-
-export interface TabContentProps {
-  settings: AppSettings
-  onChange: (key: SettingKey, value: SettingValue) => void
-}
-
-// General tab content
-function GeneralTab({ settings, onChange }: TabContentProps): JSX.Element {
+function EditorTab({ settings, onChange }: TabContentProps) {
+  const sample = JSON.stringify({ ref: 'NS-1048', total: 124.5 }, null, settings.autoFormat ? 2 : 0)
   return (
     <div className="space-y-4">
-      <SelectSetting
-        label="Default query limit"
-        description="Number of documents to fetch per page"
-        value={settings.queryLimit}
-        onChange={(e) => onChange('queryLimit', parseInt(e.target.value, 10))}
-        options={[
-          { value: 10, label: '10' },
-          { value: 25, label: '25' },
-          { value: 50, label: '50' },
-          { value: 100, label: '100' },
-          { value: 200, label: '200' },
-          { value: 500, label: '500' },
-        ]}
-      />
-      <SelectSetting
-        label="Query timeout"
-        description="Cancel queries that take longer than this"
-        value={settings.queryTimeout}
-        onChange={(e) => onChange('queryTimeout', parseInt(e.target.value, 10))}
-        options={[
-          { value: 0, label: 'No timeout' },
-          { value: 15, label: '15 seconds' },
-          { value: 30, label: '30 seconds' },
-          { value: 60, label: '1 minute' },
-          { value: 120, label: '2 minutes' },
-          { value: 300, label: '5 minutes' },
-        ]}
-      />
+      <div className="settings-group">
+        <ToggleSetting checked={settings.freezeIdColumn} onChange={event => onChange('freezeIdColumn', event.target.checked)}
+          label="Freeze _id column" description="Keep _id in view when scrolling across results." />
+        <ToggleSetting checked={settings.autoFormat} onChange={event => onChange('autoFormat', event.target.checked)}
+          label="Auto-format JSON" description="Indent JSON when opening a document." />
+        <ToggleSetting checked={settings.wordWrap} onChange={event => onChange('wordWrap', event.target.checked)}
+          label="Word wrap in editor" description="Wrap long lines to fit the editor." />
+        <ToggleSetting checked={settings.showLineNumbers} onChange={event => onChange('showLineNumbers', event.target.checked)}
+          label="Show line numbers" description="Number lines in the query and document editors." />
+      </div>
+      <div className="settings-sample" role="figure" aria-label="Document preview">
+        <code style={{ whiteSpace: settings.wordWrap ? 'pre-wrap' : 'pre' }}>
+          {sample.split('\n').map((line, index) => (
+            <span key={index} className="block">
+              {settings.showLineNumbers && <i aria-hidden="true">{index + 1}</i>}
+              {line}
+            </span>
+          ))}
+        </code>
+      </div>
     </div>
   )
 }
 
-// Editor tab content
-function EditorTab({ settings, onChange }: TabContentProps): JSX.Element {
+function SafetyTab({ settings, onChange }: TabContentProps) {
   return (
-    <div className="space-y-1">
-      <ToggleSetting
-        checked={settings.freezeIdColumn}
-        onChange={(e) => onChange('freezeIdColumn', e.target.checked)}
-        label="Freeze _id column"
-        description="Keep the _id column visible when scrolling horizontally"
-      />
-      <ToggleSetting
-        checked={settings.autoFormat}
-        onChange={(e) => onChange('autoFormat', e.target.checked)}
-        label="Auto-format JSON"
-        description="Automatically format JSON when viewing documents"
-      />
-      <ToggleSetting
-        checked={settings.wordWrap}
-        onChange={(e) => onChange('wordWrap', e.target.checked)}
-        label="Word wrap in editor"
-        description="Wrap long lines in the document editor"
-      />
-      <ToggleSetting
-        checked={settings.showLineNumbers}
-        onChange={(e) => onChange('showLineNumbers', e.target.checked)}
-        label="Show line numbers"
-        description="Display line numbers in the document editor"
-      />
+    <div className="space-y-4">
+      <div className="settings-group">
+        <ToggleSetting checked={settings.confirmDelete} onChange={event => onChange('confirmDelete', event.target.checked)}
+          label="Confirm before delete"
+          description="Show the document and delete statement for review. A final confirmation is always required." />
+      </div>
+      <div className="settings-note">
+        <ShieldCheck size={16} />
+        <p>Connection safety rules still apply. Edit a connection to change read-only access, the deletion delay or the requirement to type <code>DELETE</code>.</p>
+      </div>
     </div>
   )
 }
 
-// Safety tab content
-function SafetyTab({ settings, onChange }: TabContentProps): JSX.Element {
-  return (
-    <div className="space-y-1">
-      <ToggleSetting
-        checked={settings.confirmDelete}
-        onChange={(e) => onChange('confirmDelete', e.target.checked)}
-        label="Confirm before delete"
-        description="Show confirmation dialog when deleting documents"
-      />
-    </div>
-  )
-}
-
-// ============================================================================
-// Number Input Setting Component
-// ============================================================================
-
-export interface NumberInputSettingProps {
-  label: string
-  description?: string
+function LimitSetting({ limit, value, onChange }: {
+  limit: typeof limits[number]
   value: number
   onChange: (value: number) => void
-  min?: number
-  max?: number
-  step?: number
-  suffix?: string
-}
+}) {
+  const id = useId()
+  const [draft, setDraft] = useState<string | null>(null)
+  const { min, max, label, unit, help } = limit
+  const invalid = draft !== null && (!Number.isInteger(Number(draft)) || Number(draft) < min || Number(draft) > max)
 
-function NumberInputSetting({ label, description, value, onChange, min = 0, max = 99999, step = 1, suffix }: NumberInputSettingProps): JSX.Element {
   return (
-    <div className="py-2">
-      <label className="block text-sm text-text-light mb-1.5">{label}</label>
-      <div className="flex items-center gap-2">
-        <input
-          type="number"
-          className="input w-28"
-          value={value}
-          onChange={(e) => {
-            const v = parseInt(e.target.value, 10)
-            if (!isNaN(v) && v >= min && v <= max) onChange(v)
-          }}
-          min={min}
-          max={max}
-          step={step}
-        />
-        {suffix && <span className="text-sm text-text-muted">{suffix}</span>}
+    <div className="settings-row">
+      <div>
+        <label htmlFor={id}><strong>{label}</strong></label>
+        <span className="settings-help" id={id + '-help'}>
+          {invalid ? <span role="alert" className="text-error">Enter a whole number from {min} to {max}.</span> : help}
+        </span>
       </div>
-      {description && <p className="text-xs text-text-dim mt-1.5">{description}</p>}
+      <div className="flex items-center gap-2">
+        <input id={id} type="number" className="input" min={min} max={max} step={1}
+          value={draft ?? value} aria-invalid={invalid} aria-describedby={id + '-help ' + id + '-unit'}
+          onChange={event => {
+            // Allow an empty or partial value (e.g. 6 on the way to 64) without publishing it.
+            const next = event.target.valueAsNumber
+            setDraft(event.target.value)
+            if (Number.isInteger(next) && next >= min && next <= max) onChange(next)
+          }}
+          onBlur={() => setDraft(null)}
+        />
+        <span id={id + '-unit'} className="settings-unit">{unit}</span>
+      </div>
     </div>
   )
 }
 
-// Large Document Handling tab content
-function LargeDocumentTab({ settings, onChange }: TabContentProps): JSX.Element {
+function LargeDocumentTab({ settings, onChange }: TabContentProps) {
   return (
-    <div className="space-y-4">
-      <p className="text-xs text-text-dim mb-2">
-        Configure how MongoPal handles collections with large documents, many fields, or deep nesting.
-      </p>
-      <NumberInputSetting
-        label="Warning threshold (avg doc size)"
-        description="Show a health warning when average document size exceeds this value"
-        value={settings.ldhWarningThresholdKB}
-        onChange={(v) => onChange('ldhWarningThresholdKB', v)}
-        min={64}
-        max={16384}
-        suffix="KB"
-      />
-      <NumberInputSetting
-        label="Field count threshold"
-        description="Trigger auto-projection when collections have more top-level fields than this"
-        value={settings.ldhFieldCountThreshold}
-        onChange={(v) => onChange('ldhFieldCountThreshold', v)}
-        min={10}
-        max={500}
-        suffix="fields"
-      />
-      <NumberInputSetting
-        label="Max visible columns"
-        description="Columns beyond this cap are hidden by default (toggle in column dropdown)"
-        value={settings.ldhMaxVisibleColumns}
-        onChange={(v) => onChange('ldhMaxVisibleColumns', v)}
-        min={5}
-        max={500}
-        suffix="columns"
-      />
-      <NumberInputSetting
-        label="Max page payload"
-        description="Estimated page response size limit for adaptive page size and pre-query warnings"
-        value={settings.ldhMaxPagePayloadMB}
-        onChange={(v) => onChange('ldhMaxPagePayloadMB', v)}
-        min={1}
-        max={100}
-        suffix="MB"
-      />
-      <NumberInputSetting
-        label="Array display limit"
-        description="Truncate array rendering in table cells after this many elements"
-        value={settings.ldhArrayDisplayLimit}
-        onChange={(v) => onChange('ldhArrayDisplayLimit', v)}
-        min={5}
-        max={1000}
-        suffix="items"
-      />
-      <NumberInputSetting
-        label="Response size warning"
-        description="Warn before executing a query when estimated response exceeds this size"
-        value={settings.ldhResponseSizeWarningMB}
-        onChange={(v) => onChange('ldhResponseSizeWarningMB', v)}
-        min={1}
-        max={100}
-        suffix="MB"
-      />
+    <div className="settings-group settings-limits">
+      {limits.map(limit => (
+        <LimitSetting key={limit.key} limit={limit} value={settings[limit.key]}
+          onChange={value => onChange(limit.key, value)} />
+      ))}
     </div>
   )
 }
 
-// ============================================================================
-// AI Tab Component (F077)
-// ============================================================================
+const keyStatuses = {
+  env: 'Set from environment variable',
+  configured: 'Configured (stored in OS keyring)',
+  not_set: 'Not set',
+  error: 'Keyring error — could not read stored key',
+  unknown: 'Checking…',
+}
 
-type AIKeyStatus = 'env' | 'configured' | 'not_set' | 'error' | 'unknown'
+type AIKeyStatus = keyof typeof keyStatuses
 
-function AITab({ settings, onChange }: TabContentProps): JSX.Element {
-  const [keyStatus, setKeyStatus] = useState<AIKeyStatus>('unknown')
-  const [keyInput, setKeyInput] = useState<string>('')
-  const [busy, setBusy] = useState<boolean>(false)
-  const [message, setMessage] = useState<string | null>(null)
-
-  const refreshStatus = async (): Promise<void> => {
-    try {
-      const status = await window.go?.main?.App?.GetAIAPIKeyStatus?.()
-      setKeyStatus((status as AIKeyStatus) || 'not_set')
-    } catch {
-      setKeyStatus('not_set')
-    }
+async function readKeyStatus(): Promise<AIKeyStatus> {
+  try {
+    const status = await window.go?.main?.App?.GetAIAPIKeyStatus?.()
+    if (status === 'env' || status === 'configured' || status === 'not_set') return status
+  } catch {
+    // A read failure must never be reported as an empty keyring.
   }
+  return 'error'
+}
+
+function AITab({ settings, onChange }: TabContentProps) {
+  const [keyStatus, setKeyStatus] = useState<AIKeyStatus>('unknown')
+  const [keyInput, setKeyInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const modelId = useId()
+  const keyId = useId()
+  const keyRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    void refreshStatus()
+    let active = true
+    void readKeyStatus().then(status => { if (active) setKeyStatus(status) })
+    return () => { active = false }
   }, [])
 
-  const fromEnv = keyStatus === 'env'
-
-  const handleSaveKey = async (): Promise<void> => {
-    const trimmed = keyInput.trim()
-    if (!trimmed) return
+  async function updateKey(clear: boolean) {
+    setConfirmClear(false)
+    if (busy || keyStatus === 'env' || keyStatus === 'unknown' || (!clear && !keyInput.trim())) return
     setBusy(true)
-    setMessage(null)
+    setMessage('')
+    setError('')
     try {
-      await window.go?.main?.App?.SetAIAPIKey?.(trimmed)
+      const app = window.go?.main?.App
+      if (clear) {
+        if (!app?.ClearAIAPIKey) throw new Error()
+        await app.ClearAIAPIKey()
+      } else {
+        if (!app?.SetAIAPIKey) throw new Error()
+        await app.SetAIAPIKey(keyInput.trim())
+      }
       setKeyInput('')
-      setMessage('API key saved')
-      await refreshStatus()
-    } catch (err) {
-      setMessage(`Failed to save key: ${err instanceof Error ? err.message : String(err)}`)
+      setMessage(clear ? 'API key cleared' : 'API key saved')
+      setKeyStatus(await readKeyStatus())
+    } catch {
+      // Do not echo native error strings that may contain key material.
+      setError(clear ? 'Could not clear the key from the OS keyring.' : 'Could not save the key to the OS keyring.')
     } finally {
       setBusy(false)
+      if (clear) requestAnimationFrame(() => keyRef.current?.focus())
     }
   }
-
-  const handleClearKey = async (): Promise<void> => {
-    if (!window.confirm('Remove the stored Anthropic API key?')) return
-    setBusy(true)
-    setMessage(null)
-    try {
-      await window.go?.main?.App?.ClearAIAPIKey?.()
-      setMessage('API key cleared')
-      await refreshStatus()
-    } catch (err) {
-      setMessage(`Failed to clear key: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const statusLabel =
-    keyStatus === 'env'
-      ? 'Set from environment variable'
-      : keyStatus === 'configured'
-      ? 'Configured (stored in OS keyring)'
-      : keyStatus === 'not_set'
-      ? 'Not set'
-      : keyStatus === 'error'
-      ? 'Keyring error — could not read stored key'
-      : 'Checking…'
 
   return (
     <div className="space-y-4">
-      <ToggleSetting
-        checked={settings.aiEnabled}
-        onChange={(e) => onChange('aiEnabled', e.target.checked)}
-        label="Enable AI query assistant"
-        description="Show a sparkle button in the query bar to generate queries from a plain-language description"
-      />
-
-      <div className="py-2">
-        <label className="block text-sm text-text-light mb-1.5">Model</label>
-        <select
-          className="input w-full"
-          value={settings.aiModel}
-          onChange={(e) => onChange('aiModel', e.target.value as 'sonnet' | 'haiku')}
-        >
+      <div className="settings-group">
+        <ToggleSetting checked={settings.aiEnabled} onChange={event => onChange('aiEnabled', event.target.checked)}
+          label="Enable AI query assistant" description="Show Ask AI in the query editor." />
+      </div>
+      <div className="settings-field">
+        <label htmlFor={modelId}>Model</label>
+        <select id={modelId} className="input" value={settings.aiModel}
+          onChange={event => onChange('aiModel', event.target.value === 'haiku' ? 'haiku' : 'sonnet')}>
           <option value="sonnet">Sonnet (higher quality)</option>
           <option value="haiku">Haiku (faster, cheaper)</option>
         </select>
       </div>
-
-      <div className="py-2 border-t border-border">
-        <label className="block text-sm text-text-light mb-1.5">Anthropic API key</label>
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-xs text-text-muted">Status:</span>
-          <span
-            className={`text-xs px-1.5 py-0.5 rounded ${
-              keyStatus === 'error'
-                ? 'bg-error/15 text-error'
-                : keyStatus === 'not_set' || keyStatus === 'unknown'
-                ? 'bg-surface-hover text-text-muted'
-                : 'bg-primary/15 text-primary'
-            }`}
-          >
-            {statusLabel}
-          </span>
-        </div>
-        {fromEnv ? (
-          <p className="text-xs text-text-dim">
-            The key is provided by the <code>ANTHROPIC_API_KEY</code> environment variable and cannot be changed here.
-          </p>
+      <div className="settings-field">
+        <label htmlFor={keyId}>Anthropic API key</label>
+        {keyStatus === 'env' ? (
+          <p className="settings-help">The key comes from <code>ANTHROPIC_API_KEY</code> and cannot be changed here.</p>
         ) : (
           <div className="flex items-center gap-2">
             <input
-              type="password"
-              className="input flex-1"
-              placeholder="sk-ant-..."
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              disabled={busy}
-              autoComplete="off"
+              ref={keyRef} id={keyId} type="password" className="input flex-1 min-w-0" placeholder="sk-ant-..."
+              value={keyInput} aria-describedby={keyId + '-status'} disabled={busy || keyStatus === 'unknown'}
+              onChange={event => {
+                setKeyInput(event.target.value)
+                setMessage('')
+                setError('')
+              }}
+              autoComplete="off" spellCheck={false} autoCapitalize="none"
             />
-            <button
-              className="btn btn-primary"
-              onClick={handleSaveKey}
-              disabled={busy || !keyInput.trim()}
-            >
-              Set
-            </button>
+            <button className="btn btn-primary" onClick={() => updateKey(false)}
+              disabled={busy || keyStatus === 'unknown' || !keyInput.trim()}>Set</button>
             {keyStatus === 'configured' && (
-              <button className="btn btn-ghost text-text-muted" onClick={handleClearKey} disabled={busy}>
-                Clear
-              </button>
+              <button className="btn btn-ghost" onClick={() => setConfirmClear(true)} disabled={busy}>Clear</button>
             )}
           </div>
         )}
-        {message && <p className="text-xs text-text-dim mt-1.5">{message}</p>}
-      </div>
-
-      <p className="text-xs text-text-dim border-t border-border pt-3">
-        Privacy: only the collection's inferred schema (field names, types, and how often each appears) is sent to
-        Anthropic. Document values, connection URIs, and credentials are never included.
-      </p>
-    </div>
-  )
-}
-
-// ============================================================================
-// Appearance Tab Component
-// ============================================================================
-
-function AppearanceTab(): JSX.Element {
-  const { themes, currentTheme, setTheme, reloadThemes, openThemesDir, uiFontId, monoFontId, setUIFont, setMonoFont } = useTheme()
-
-  // Color swatches for theme preview
-  const renderSwatches = (colors: { background: string; surface: string; primary: string; text: string; error: string; info: string }): JSX.Element => (
-    <div className="flex gap-0.5 mt-1">
-      {[colors.background, colors.surface, colors.primary, colors.text, colors.error, colors.info].map((c, i) => (
-        <div key={i} className="w-3 h-3 rounded-sm" style={{ backgroundColor: c }} />
-      ))}
-    </div>
-  )
-
-  return (
-    <div className="space-y-6">
-      {/* Theme selector */}
-      <div>
-        <label className="block text-sm text-text-light mb-2">Theme</label>
-        <div className="grid grid-cols-2 gap-2">
-          {themes.map(theme => (
-            <button
-              key={theme.id}
-              className={`p-3 rounded-lg border text-left transition-colors ${
-                currentTheme?.id === theme.id
-                  ? 'border-primary bg-surface-hover/50'
-                  : 'border-border hover:border-border-light hover:bg-surface'
-              }`}
-              onClick={() => setTheme(theme.id)}
-            >
-              <div className="text-sm font-medium text-text">{theme.name}</div>
-              {theme.author && <div className="text-xs text-text-dim mt-0.5">{theme.author}</div>}
-              {renderSwatches(theme.colors)}
-            </button>
-          ))}
+        <div id={keyId + '-status'} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
+          <LockKeyhole size={13} className="text-text-muted" />
+          <span className={keyStatus === 'error' ? 'text-error' : 'text-text-muted'}>{keyStatuses[keyStatus]}</span>
+          {message && <span className="text-primary">{message}</span>}
         </div>
+        {error && <p role="alert" className="text-error">{error}</p>}
       </div>
-
-      {/* Font selectors */}
-      <div>
-        <label className="block text-sm text-text-light mb-1.5">UI Font</label>
-        <select
-          className="input w-full"
-          value={uiFontId}
-          onChange={e => setUIFont(e.target.value)}
-        >
-          {UI_FONTS.map(f => (
-            <option key={f.id} value={f.id}>{f.label}</option>
-          ))}
-        </select>
+      <div className="settings-note">
+        <ShieldCheck size={16} />
+        <p>When you generate a query, Anthropic receives your prompt, the collection name and the inferred schema (field names, types and frequency). MongoPal does not add document values, connection URIs or database credentials.</p>
       </div>
-
-      <div>
-        <label className="block text-sm text-text-light mb-1.5">Monospace Font</label>
-        <select
-          className="input w-full"
-          value={monoFontId}
-          onChange={e => setMonoFont(e.target.value)}
-        >
-          {MONO_FONTS.map(f => (
-            <option key={f.id} value={f.id}>{f.label}</option>
-          ))}
-        </select>
-      </div>
-
-      {/* User themes actions */}
-      <div className="flex gap-2 pt-2 border-t border-border">
-        <button className="btn btn-ghost text-sm" onClick={openThemesDir}>
-          Open Themes Folder
-        </button>
-        <button className="btn btn-ghost text-sm" onClick={reloadThemes}>
-          Reload Themes
-        </button>
-      </div>
+      <ConfirmDialog open={confirmClear} danger title="Clear Anthropic API key?"
+        message="This removes the saved key from the OS keyring. You’ll need to set a key again to generate queries."
+        confirmLabel="Clear key" onCancel={() => setConfirmClear(false)} onConfirm={() => updateKey(true)} />
     </div>
   )
 }
 
-// ============================================================================
-// Log Entry Component
-// ============================================================================
-
-interface LogEntryProps {
-  log: DebugLogEntry
-}
-
-function LogEntry({ log }: LogEntryProps): JSX.Element {
-  const [isExpanded, setIsExpanded] = useState(false)
-  const hasDetails = log.details !== null && log.details !== undefined
-
-  const formatTime = (timestamp: string): string => {
-    const date = new Date(timestamp)
-    return date.toLocaleTimeString('en-US', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    })
-  }
-
-  const categoryColor = CATEGORY_COLORS[log.category]?.ui || 'text-text-muted'
-  const source: DebugSource = log.source || DEBUG_SOURCE.FRONTEND
-  const isBackend = source === DEBUG_SOURCE.BACKEND
-
+function LogEntry({ log }: { log: DebugLogEntry }) {
+  const [expanded, setExpanded] = useState(false)
+  const hasDetails = log.details != null
+  const source = log.source === DEBUG_SOURCE.BACKEND ? 'BE' : 'FE'
+  const line = (
+    <>
+      {hasDetails ? <ChevronRight size={14} className={expanded ? 'rotate-90' : ''} /> : <span className="w-3.5 shrink-0" />}
+      <span className="text-text-muted">{source}</span>
+      <time className="text-text-muted" dateTime={log.timestamp}>
+        {new Date(log.timestamp).toLocaleTimeString(undefined, { hour12: false })}
+      </time>
+      <span className="text-primary">[{log.category}]</span>
+      <span className="min-w-0 text-text">{log.message}</span>
+    </>
+  )
+  const classes = 'flex w-full items-start gap-2 px-2 py-1.5 text-left'
   return (
-    <div className="border-b border-surface last:border-0">
-      <div
-        className={`flex gap-2 py-1 leading-tight ${hasDetails ? 'cursor-pointer hover:bg-surface/50' : ''}`}
-        onClick={() => hasDetails && setIsExpanded(!isExpanded)}
-      >
-        {/* Expand indicator */}
-        <span className="text-text-dim w-3 flex-shrink-0">
-          {hasDetails && (
-            <svg
-              className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-            </svg>
-          )}
-        </span>
-        {/* Source indicator */}
-        <span className={`flex-shrink-0 w-5 text-center rounded text-[10px] font-medium ${
-          isBackend ? 'bg-cyan-900/50 text-cyan-400' : 'bg-surface-hover/50 text-text-muted'
-        }`}>
-          {isBackend ? 'BE' : 'FE'}
-        </span>
-        <span className="text-text-dim flex-shrink-0">{formatTime(log.timestamp)}</span>
-        <span className={`flex-shrink-0 ${categoryColor}`}>
-          [{log.category}]
-        </span>
-        <span className="text-text-secondary truncate flex-1">{log.message}</span>
-      </div>
-      {/* Expandable details */}
-      {isExpanded && hasDetails && (
-        <div className="ml-5 pl-3 pb-2 border-l border-border">
-          <pre className="text-text-dim text-[10px] whitespace-pre-wrap break-all">
-            {JSON.stringify(log.details, null, 2)}
-          </pre>
-        </div>
-      )}
-    </div>
+    <li className="settings-log">
+      {hasDetails ? (
+        <button className={classes + ' hover:bg-surface-hover'} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {line}
+        </button>
+      ) : <div className={classes}>{line}</div>}
+      {expanded && <pre className="whitespace-pre-wrap px-7 pb-2">{JSON.stringify(log.details, null, 2)}</pre>}
+    </li>
   )
 }
 
-// ============================================================================
-// Developer Tab Component
-// ============================================================================
-
-interface ExportLogEntry {
-  timestamp: string
-  source: DebugSource | 'fe'
-  category: DebugCategory
-  message: string
-  details?: unknown
-}
-
-// Wails window type - cast window to this type when accessing Wails-specific properties
-interface WailsWindow {
-  go?: {
-    main?: {
-      App?: {
-        SaveDebugLogs?: (text: string, filename: string) => Promise<void>
-      }
-    }
-  }
-}
-
-function DeveloperTab(): JSX.Element {
+function DeveloperTab() {
   const { isDebugEnabled, toggleDebug, logs, clearLogs } = useDebug()
-  const logContainerRef = useRef<HTMLDivElement>(null)
-  const [copySuccess, setCopySuccess] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
 
-  // Format logs for export (with all details expanded)
-  const formatLogsForExport = (): ExportLogEntry[] => {
-    return logs.map(log => {
-      const entry: ExportLogEntry = {
-        timestamp: log.timestamp,
-        source: log.source || 'fe',
-        category: log.category,
-        message: log.message,
-      }
-      if (log.details !== null && log.details !== undefined) {
-        entry.details = log.details
-      }
-      return entry
-    })
-  }
-
-  const handleCopyAll = async (): Promise<void> => {
-    const exportData = formatLogsForExport()
-    const text = JSON.stringify(exportData, null, 2)
+  async function exportLogs(copy: boolean) {
+    setError('')
     try {
-      await navigator.clipboard.writeText(text)
-      setCopySuccess(true)
-      setTimeout(() => setCopySuccess(false), 2000)
-    } catch (err) {
-      console.error('Failed to copy logs:', err)
-    }
-  }
-
-  const handleSaveToFile = async (): Promise<void> => {
-    const exportData = formatLogsForExport()
-    const text = JSON.stringify(exportData, null, 2)
-    const defaultFilename = `mongopal-debug-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`
-
-    try {
-      const go = (window as WailsWindow).go?.main?.App
-      if (go?.SaveDebugLogs) {
-        await go.SaveDebugLogs(text, defaultFilename)
+      const text = JSON.stringify(logs.map(({ timestamp, source, category, message, details }) => ({
+        timestamp, source: source || DEBUG_SOURCE.FRONTEND, category, message, details: details ?? undefined,
+      })), null, 2)
+      if (copy) {
+        await navigator.clipboard.writeText(text)
+        setCopied(true)
+        return
+      }
+      const filename = 'mongopal-debug-logs-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json'
+      const app = window.go?.main?.App
+      if (app?.SaveDebugLogs) {
+        await app.SaveDebugLogs(text, filename)
       } else {
-        // Fallback for dev mode
-        const blob = new Blob([text], { type: 'application/json' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = defaultFilename
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = filename
+        link.click()
         URL.revokeObjectURL(url)
       }
-    } catch (err) {
-      console.error('Failed to save logs:', err)
+    } catch {
+      setError(copy ? 'Could not copy logs to the clipboard.' : 'Could not save the log file.')
     }
   }
 
   return (
     <div className="space-y-4">
-      <ToggleSetting
-        checked={isDebugEnabled}
-        onChange={toggleDebug}
-        label="Debug logging"
-        description="Log detailed debug information (also visible in browser console)"
-      />
-
-      {/* Debug log viewer */}
-      <div className="border-t border-border pt-4">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-sm text-text-secondary">Debug Logs</span>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-text-dim">{logs.length} entries</span>
-            {logs.length > 0 && (
-              <>
-                <button
-                  className="text-xs text-text-muted hover:text-text-light transition-colors flex items-center gap-1"
-                  onClick={handleCopyAll}
-                  title="Copy all logs to clipboard"
-                >
-                  {copySuccess ? (
-                    <>
-                      <CheckIcon className="w-3 h-3 text-primary" />
-                      <span className="text-primary">Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                      </svg>
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  className="text-xs text-text-muted hover:text-text-light transition-colors flex items-center gap-1"
-                  onClick={handleSaveToFile}
-                  title="Save logs to file"
-                >
-                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
-                  <span>Save</span>
-                </button>
-                <button
-                  className="text-xs text-text-muted hover:text-text-light transition-colors"
-                  onClick={clearLogs}
-                >
-                  Clear
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div
-          ref={logContainerRef}
-          className="bg-background rounded border border-border h-56 overflow-y-auto font-mono text-xs"
-        >
-          {logs.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-text-dim">
-              {isDebugEnabled ? 'No logs yet. Interact with the app to generate logs.' : 'Enable debug logging to see logs here.'}
-            </div>
-          ) : (
-            <div className="p-2">
-              {logs.map((log) => (
-                <LogEntry key={log.id} log={log} />
-              ))}
-            </div>
+      <div className="settings-group">
+        <ToggleSetting checked={isDebugEnabled} onChange={toggleDebug}
+          label="Debug logging" description="Capture detailed logs here and in the browser console." />
+      </div>
+      <div>
+        <div className="flex items-center flex-wrap gap-2 mb-2 min-h-[30px]">
+          <h4 className="font-semibold">Debug Logs</h4>
+          <span className="settings-help mr-auto">{logs.length} {logs.length === 1 ? 'entry' : 'entries'}</span>
+          {logs.length > 0 && (
+            <>
+              <button className="btn btn-ghost" title="Copy all logs to clipboard" onClick={() => exportLogs(true)}>
+                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+              </button>
+              <button className="btn btn-ghost" title="Save logs to file" onClick={() => exportLogs(false)}>
+                <Download size={14} /> Save
+              </button>
+              <button className="btn btn-ghost" onClick={() => {
+                setError('')
+                clearLogs()
+              }}>Clear</button>
+            </>
           )}
         </div>
-
-        {isDebugEnabled && (
-          <p className="text-xs text-text-dim mt-2">
-            Click entries with details to expand. Also logged to browser console.
-          </p>
+        {error && <p className="text-error mb-2" role="alert">{error}</p>}
+        <div className="bg-background rounded-lg border border-border h-56 overflow-y-auto select-text"
+          role="region" aria-label="Debug log entries" tabIndex={logs.length ? 0 : undefined}>
+          {logs.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 h-full text-text-muted">
+              <Terminal size={20} />
+              <p>{isDebugEnabled ? 'No logs yet. Interact with the app to generate logs.' : 'Enable debug logging to see logs here.'}</p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border-light text-xs font-mono">
+              {logs.map(log => <LogEntry log={log} key={log.id} />)}
+            </ul>
+          )}
+        </div>
+        {(isDebugEnabled || logs.length > 0) && (
+          <p className="settings-help mt-2">Expand entries for details. Review logs for sensitive information before sharing.</p>
         )}
       </div>
     </div>
   )
 }
 
-// ============================================================================
-// Main Settings Component
-// ============================================================================
-
-type TabId = 'appearance' | 'general' | 'editor' | 'safety' | 'largedoc' | 'ai' | 'developer'
-
-interface Tab {
-  id: TabId
-  label: string
-  icon: JSX.Element
-}
+const sections = [
+  { id: 'general', label: 'General', icon: SlidersHorizontal, content: GeneralTab },
+  { id: 'appearance', label: 'Appearance', icon: Contrast, content: ({ settings }: TabContentProps) => <SettingsAppearance lineNumbers={settings.showLineNumbers} /> },
+  { id: 'editor', label: 'Editor', icon: Terminal, content: EditorTab },
+  { id: 'safety', label: 'Safety', icon: ShieldCheck, content: SafetyTab },
+  { id: 'largedoc', label: 'Large documents', icon: FileText, content: LargeDocumentTab },
+  { id: 'ai', label: 'AI assistant', icon: Sparkles, content: AITab },
+  { id: 'developer', label: 'Developer', icon: Braces, content: DeveloperTab },
+]
 
 export interface SettingsProps {
   onClose: () => void
 }
 
-export default function Settings({ onClose }: SettingsProps): JSX.Element {
-  const [activeTab, setActiveTab] = useState<TabId>('appearance')
-  const [settings, setSettings] = useState<AppSettings>(loadSettings)
-  const [showSaved, setShowSaved] = useState(false)
-  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+export default function Settings({ onClose }: SettingsProps) {
+  const [section, setSection] = useState(sections[1])
+  const [settings, setSettings] = useState(loadSettings)
+  const [feedback, setFeedback] = useState<'saved' | 'error' | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const contentId = useId()
+  const Content = section.content
 
-  // Handle Escape key to close modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        onClose()
-      }
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  function update(next: AppSettings) {
+    clearTimeout(timer.current)
+    if (!saveSettings(next)) {
+      setFeedback('error')
+      return
     }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
-
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (savedTimeoutRef.current) {
-        clearTimeout(savedTimeoutRef.current)
-      }
-    }
-  }, [])
-
-  const handleChange = (key: SettingKey, value: SettingValue): void => {
-    const newSettings = { ...settings, [key]: value }
-    setSettings(newSettings)
-    saveSettings(newSettings)
-
-    // Show saved indicator
-    setShowSaved(true)
-    if (savedTimeoutRef.current) {
-      clearTimeout(savedTimeoutRef.current)
-    }
-    savedTimeoutRef.current = setTimeout(() => {
-      setShowSaved(false)
-    }, 1500)
+    setSettings(next)
+    setFeedback('saved')
+    timer.current = setTimeout(() => setFeedback(null), 1500)
   }
 
-  const handleReset = (): void => {
-    setSettings(defaultSettings)
-    saveSettings(defaultSettings)
-
-    // Show saved indicator
-    setShowSaved(true)
-    if (savedTimeoutRef.current) {
-      clearTimeout(savedTimeoutRef.current)
+  function navigate(event: KeyboardEvent<HTMLElement>) {
+    const index = sections.indexOf(section)
+    const count = sections.length
+    const positions: Record<string, number> = {
+      Home: 0, End: count - 1,
+      ArrowDown: (index + 1) % count, ArrowRight: (index + 1) % count,
+      ArrowUp: (index + count - 1) % count, ArrowLeft: (index + count - 1) % count,
     }
-    savedTimeoutRef.current = setTimeout(() => {
-      setShowSaved(false)
-    }, 1500)
+    const next = positions[event.key]
+    if (next == null) return
+    event.preventDefault()
+    setSection(sections[next])
+    event.currentTarget.querySelectorAll('button')[next]?.focus()
   }
-
-  const tabs: Tab[] = [
-    { id: 'appearance', label: 'Appearance', icon: <AppearanceIcon /> },
-    { id: 'general', label: 'General', icon: <GeneralIcon /> },
-    { id: 'editor', label: 'Editor', icon: <EditorIcon /> },
-    { id: 'safety', label: 'Safety', icon: <SafetyIcon /> },
-    { id: 'largedoc', label: 'Large Docs', icon: <LargeDocIcon /> },
-    { id: 'ai', label: 'AI', icon: <AIIcon /> },
-    { id: 'developer', label: 'Developer', icon: <DeveloperIcon /> },
-  ]
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-surface-secondary text-text rounded-lg shadow-xl w-full max-w-2xl mx-4 border border-border flex flex-col max-h-[80vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-lg font-medium text-text">Settings</h2>
-            <div
-              className={`flex items-center gap-1 text-sm text-primary transition-opacity duration-200 ${
-                showSaved ? 'opacity-100' : 'opacity-0'
-              }`}
-            >
-              <CheckIcon className="w-4 h-4" />
-              <span>Saved</span>
-            </div>
-          </div>
-          <button
-            className="icon-btn p-1 hover:bg-surface-hover"
-            onClick={onClose}
-          >
-            <CloseIcon className="w-5 h-5" />
+    <PreferencesDialog title="Settings" icon={SettingsIcon} className="settings-dialog" onClose={onClose}
+      status={feedback === 'error' ? (
+        <p role="alert" className="text-error">Could not save settings.</p>
+      ) : (
+        <span className={`inline-flex items-center gap-1 text-xs text-primary ${feedback === 'saved' ? 'opacity-100' : 'opacity-0'}`}
+          role="status" aria-hidden={feedback !== 'saved'}>
+          <Check size={14} /><span>Saved</span>
+        </span>
+      )}
+      footer={(
+        <>
+          <button className="btn btn-ghost mr-auto" onClick={() => update(defaultSettings)}
+            title="Reset query, editor, safety, large document and AI preferences. Theme, fonts, debug logging and the API key stay unchanged.">
+            <RotateCcw size={15} /> Reset to defaults
           </button>
-        </div>
-
-        {/* Content with sidebar */}
-        <div className="flex flex-1 overflow-hidden">
-          {/* Sidebar */}
-          <div className="w-40 border-r border-border p-2 flex-shrink-0">
-            <nav className="space-y-1">
-              {tabs.map((tab) => (
-                <TabButton
-                  key={tab.id}
-                  active={activeTab === tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  icon={tab.icon}
-                  label={tab.label}
-                />
-              ))}
-            </nav>
-          </div>
-
-          {/* Main content */}
-          <div className="flex-1 p-4 overflow-y-auto">
-            {activeTab === 'appearance' && (
-              <AppearanceTab />
-            )}
-            {activeTab === 'general' && (
-              <GeneralTab settings={settings} onChange={handleChange} />
-            )}
-            {activeTab === 'editor' && (
-              <EditorTab settings={settings} onChange={handleChange} />
-            )}
-            {activeTab === 'safety' && (
-              <SafetyTab settings={settings} onChange={handleChange} />
-            )}
-            {activeTab === 'largedoc' && (
-              <LargeDocumentTab settings={settings} onChange={handleChange} />
-            )}
-            {activeTab === 'ai' && (
-              <AITab settings={settings} onChange={handleChange} />
-            )}
-            {activeTab === 'developer' && (
-              <DeveloperTab />
-            )}
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-border bg-surface flex-shrink-0">
-          <button
-            className="btn btn-ghost text-text-muted"
-            onClick={handleReset}
-          >
-            Reset to defaults
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={onClose}
-          >
-            Done
-          </button>
-        </div>
+          <button className="btn btn-primary" onClick={onClose}>Done</button>
+        </>
+      )}>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings sections" onKeyDown={navigate}>
+          {sections.map(item => (
+            <button key={item.id} onClick={() => setSection(item)}
+              aria-current={item === section ? 'page' : undefined} aria-controls={contentId}
+              data-dialog-initial={item === section || undefined} tabIndex={item === section ? 0 : -1}>
+              <item.icon size={16} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+        <section key={section.id} id={contentId} aria-labelledby={contentId + '-title'} className="settings-content">
+          <h3 id={contentId + '-title'}>{section.label}</h3>
+          <Content settings={settings} onChange={(key, value) => update({ ...settings, [key]: value })} />
+        </section>
       </div>
-    </div>
+    </PreferencesDialog>
   )
 }

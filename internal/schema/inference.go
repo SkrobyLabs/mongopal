@@ -90,12 +90,17 @@ func (s *Service) InferCollectionSchema(connID, dbName, collName string, sampleS
 	var samples []bson.M
 	actualSamples := 0
 
-	// Emit initial progress
-	s.state.EmitEvent("schema:progress", map[string]interface{}{
-		"current": 0,
-		"total":   sampleSize,
-		"phase":   "sampling",
-	})
+	emitProgress := func() {
+		s.state.EmitEvent("schema:progress", map[string]interface{}{
+			"connectionId": connID,
+			"database":     dbName,
+			"collection":   collName,
+			"current":      actualSamples,
+			"total":        sampleSize,
+			"phase":        "sampling",
+		})
+	}
+	emitProgress()
 
 	for i := int64(0); i < total && actualSamples < sampleSize; i += interval {
 		findOpts := options.FindOne().SetSkip(i)
@@ -106,25 +111,10 @@ func (s *Service) InferCollectionSchema(connID, dbName, collName string, sampleS
 		samples = append(samples, doc)
 		actualSamples++
 
-		// Emit progress update
-		s.state.EmitEvent("schema:progress", map[string]interface{}{
-			"current": actualSamples,
-			"total":   sampleSize,
-			"phase":   "sampling",
-		})
+		emitProgress()
 	}
 
-	// Analyze schema from samples
-	fieldCounts := make(map[string]int)
-	fieldTypes := make(map[string]map[string]bool) // field -> set of types
-	fieldSchemas := make(map[string][]bson.M)      // for nested analysis
-
-	for _, doc := range samples {
-		analyzeDocument("", doc, fieldCounts, fieldTypes, fieldSchemas)
-	}
-
-	// Build schema result
-	schema := buildSchemaFields(fieldCounts, fieldTypes, fieldSchemas, len(samples))
+	schema := buildSchemaFields(samples)
 
 	debug.LogSchema("Schema inference completed", map[string]interface{}{
 		"database":   dbName,
@@ -141,47 +131,6 @@ func (s *Service) InferCollectionSchema(connID, dbName, collName string, sampleS
 		TotalDocs:  total,
 		Fields:     schema,
 	}, nil
-}
-
-// analyzeDocument recursively analyzes a document's structure.
-func analyzeDocument(prefix string, doc bson.M, counts map[string]int, types map[string]map[string]bool, nested map[string][]bson.M) {
-	for key, value := range doc {
-		fullKey := key
-		if prefix != "" {
-			fullKey = prefix + "." + key
-		}
-
-		counts[fullKey]++
-
-		if types[fullKey] == nil {
-			types[fullKey] = make(map[string]bool)
-		}
-
-		typeName := getBsonTypeName(value)
-		types[fullKey][typeName] = true
-
-		// Recurse into nested documents
-		if nestedDoc, ok := value.(bson.M); ok {
-			if nested[fullKey] == nil {
-				nested[fullKey] = []bson.M{}
-			}
-			nested[fullKey] = append(nested[fullKey], nestedDoc)
-			analyzeDocument(fullKey, nestedDoc, counts, types, nested)
-		}
-
-		// Analyze array elements
-		if arr, ok := value.(bson.A); ok && len(arr) > 0 {
-			// Sample first element to determine array type
-			if elem, ok := arr[0].(bson.M); ok {
-				arrayKey := fullKey + "[]"
-				if nested[arrayKey] == nil {
-					nested[arrayKey] = []bson.M{}
-				}
-				nested[arrayKey] = append(nested[arrayKey], elem)
-				analyzeDocument(arrayKey, elem, counts, types, nested)
-			}
-		}
-	}
 }
 
 // getBsonTypeName returns a human-readable type name for a BSON value.
@@ -226,65 +175,59 @@ func getBsonTypeName(value interface{}) string {
 	}
 }
 
-// buildSchemaFields constructs the schema field map from analysis results.
-func buildSchemaFields(counts map[string]int, fieldTypes map[string]map[string]bool, nested map[string][]bson.M, totalSamples int) map[string]types.SchemaField {
-	result := make(map[string]types.SchemaField)
-
-	// Only include top-level fields (no dots in key)
-	for key, count := range counts {
-		if strings.Contains(key, ".") {
-			continue // Skip nested fields, they'll be handled recursively
-		}
-
-		typeList := []string{}
-		for t := range fieldTypes[key] {
-			typeList = append(typeList, t)
-		}
-		sort.Strings(typeList)
-
-		typeName := strings.Join(typeList, " | ")
-		occurrence := float64(count) / float64(totalSamples) * 100
-
-		field := types.SchemaField{
-			Type:       typeName,
-			Occurrence: occurrence,
-		}
-
-		// Check for nested object fields
-		if nestedDocs, ok := nested[key]; ok && len(nestedDocs) > 0 {
-			nestedCounts := make(map[string]int)
-			nestedTypes := make(map[string]map[string]bool)
-			nestedNested := make(map[string][]bson.M)
-
-			for _, doc := range nestedDocs {
-				analyzeDocument("", doc, nestedCounts, nestedTypes, nestedNested)
+// Analyze one object level at a time. Paths are for display only. A literal
+// "a.b" field is distinct from a child of "a", and "a[]" can itself be a key.
+func buildSchemaFields(samples []bson.M) map[string]types.SchemaField {
+	type observations struct {
+		count      int
+		typeNames  map[string]bool
+		objects    []bson.M
+		arrayItems []bson.M
+	}
+	fields := make(map[string]*observations)
+	for _, doc := range samples {
+		for key, value := range doc {
+			seen := fields[key]
+			if seen == nil {
+				seen = &observations{typeNames: make(map[string]bool)}
+				fields[key] = seen
 			}
-
-			field.Fields = buildSchemaFields(nestedCounts, nestedTypes, nestedNested, len(nestedDocs))
-		}
-
-		// Check for array element schema
-		arrayKey := key + "[]"
-		if nestedDocs, ok := nested[arrayKey]; ok && len(nestedDocs) > 0 {
-			nestedCounts := make(map[string]int)
-			nestedTypes := make(map[string]map[string]bool)
-			nestedNested := make(map[string][]bson.M)
-
-			for _, doc := range nestedDocs {
-				analyzeDocument("", doc, nestedCounts, nestedTypes, nestedNested)
-			}
-
-			arraySchema := buildSchemaFields(nestedCounts, nestedTypes, nestedNested, len(nestedDocs))
-			if len(arraySchema) > 0 {
-				field.ArrayType = &types.SchemaField{
-					Type:   "Object",
-					Fields: arraySchema,
+			seen.count++
+			seen.typeNames[getBsonTypeName(value)] = true
+			switch v := value.(type) {
+			case bson.M:
+				seen.objects = append(seen.objects, v)
+			case bson.A:
+				// Array inference samples only the first element per document.
+				if len(v) > 0 {
+					if item, ok := v[0].(bson.M); ok {
+						seen.arrayItems = append(seen.arrayItems, item)
+					}
 				}
 			}
 		}
-
-		result[key] = field
 	}
 
+	result := make(map[string]types.SchemaField, len(fields))
+	for key, seen := range fields {
+		typeList := make([]string, 0, len(seen.typeNames))
+		for name := range seen.typeNames {
+			typeList = append(typeList, name)
+		}
+		sort.Strings(typeList)
+		field := types.SchemaField{
+			Type:       strings.Join(typeList, " | "),
+			Occurrence: float64(seen.count) * 100 / float64(len(samples)),
+		}
+		if len(seen.objects) > 0 {
+			field.Fields = buildSchemaFields(seen.objects)
+		}
+		if len(seen.arrayItems) > 0 {
+			if items := buildSchemaFields(seen.arrayItems); len(items) > 0 {
+				field.ArrayType = &types.SchemaField{Type: "Object", Fields: items}
+			}
+		}
+		result[key] = field
+	}
 	return result
 }

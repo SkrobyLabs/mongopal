@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, KeyboardEvent, JSX } from 'react'
 import { useNotification } from './NotificationContext'
+import { ArrowRight, Copy, Layers, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { AIQueryResult } from '../types/wails'
 
 export interface AIQueryPanelProps {
@@ -15,23 +16,6 @@ export interface AIQueryPanelProps {
   /** Close the assistant. */
   onClose: () => void
 }
-
-const SparkleIcon = ({ className = 'w-4 h-4' }: { className?: string }): JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={2}
-      d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"
-    />
-  </svg>
-)
-
-const CloseIcon = ({ className = 'w-4 h-4' }: { className?: string }): JSX.Element => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
 
 /**
  * One-shot AI query assistant (F077). The user describes a query in plain words
@@ -149,106 +133,78 @@ export default function AIQueryPanel({
   }, [result, onUseQuery, onClose, notify])
 
   return (
-    <div
-      role="region"
-      aria-label="AI query assistant"
-      className="h-full min-h-0 bg-surface text-text flex flex-col p-4 overflow-auto"
-      onKeyDown={handleKeyDown}
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex flex-wrap items-center gap-2 text-text">
-          <SparkleIcon className="w-4 h-4 text-primary" />
-          <span className="text-sm font-medium">AI query assistant</span>
-          <span className="text-xs px-1.5 py-0.5 rounded bg-surface-hover text-text-muted">
-            {modeLabel}
-          </span>
-          <span className="text-xs text-text-dim">{collection}</span>
-        </div>
-        <button
-          className="icon-btn p-1 hover:bg-surface-hover text-text-muted"
-          onClick={onClose}
-          title="Close AI assistant"
-          aria-label="Close AI assistant"
-        >
-          <CloseIcon className="w-4 h-4" />
+    <div role="region" aria-label="AI query assistant" className="query-ai-panel" onKeyDown={handleKeyDown}>
+      <header className="dialog-header">
+        <span className="dialog-mark"><Sparkles size={16} /></span>
+        <h3 className="dialog-title">AI query assistant</h3>
+        <button className="ml-auto icon-btn" onClick={onClose} title="Close AI assistant" aria-label="Close AI assistant">
+          <X size={16} />
         </button>
-      </div>
-
-      <p className="text-xs text-text-muted mb-3 break-words">
-        {database} / {collection} · {modeLabel}. Uses the collection name and inferred schema.
-      </p>
-      <label className="text-sm font-medium mb-2" htmlFor="ai-query-prompt">
-        What would you like to query?
-      </label>
-      {/* Prompt input */}
-      <textarea
-        id="ai-query-prompt"
-        ref={textareaRef}
-        className="input w-full resize-none font-sans text-sm"
-        rows={3}
-        placeholder={`Describe the query you want (${modeLabel})… e.g. "the 10 most recent orders over $100"`}
-        value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-        onKeyDown={handlePromptKeyDown}
-      />
-      <div className="flex items-center gap-2 mt-2">
-        <button
-          className="btn btn-primary flex items-center gap-1.5"
-          onClick={() => void handleGenerate()}
-          disabled={!prompt.trim()}
-          aria-label="Generate query"
-        >
-          <SparkleIcon className="w-4 h-4" />
-          <span>{loading ? 'Generating…' : 'Generate'}</span>
-        </button>
-        <span className="text-xs text-text-dim">Cmd/Ctrl+Enter</span>
-      </div>
-
-      {/* Loading */}
-      {loading && (
-        <div className="flex flex-wrap items-center gap-2 text-text-muted text-sm mt-4">
-          <div className="spinner" />
-          <span>Generating query…</span>
+      </header>
+      <div className="query-ai-content">
+        <div className="flex items-center gap-2">
+          <Layers size={15} className="text-text-muted shrink-0" />
+          <span className="flex-1 truncate" title={`${database}.${collection}`}>{database}.{collection}</span>
+          <span className="rounded bg-surface-hover px-2 py-1 text-xs">{modeLabel}</span>
         </div>
-      )}
-
-      {/* Error */}
-      {error && !loading && (
-        <div className="mt-4 p-3 rounded border border-error/40 bg-error/10 text-error text-sm">
-          {error}
+        <p className="query-ai-context">
+          <ShieldCheck size={16} className="shrink-0" />
+          Anthropic receives your prompt, the collection name and the inferred schema.
+        </p>
+        <label className="block mb-2 font-medium" htmlFor="ai-query-prompt">
+          What would you like to query?
+        </label>
+        <textarea
+          id="ai-query-prompt"
+          ref={textareaRef}
+          className="input block w-full resize-y"
+          rows={3}
+          placeholder={`Describe the query you want (${modeLabel})…`}
+          value={prompt}
+          onChange={e => setPrompt(e.target.value)}
+          onKeyDown={handlePromptKeyDown}
+        />
+        <div className="flex items-center justify-between gap-2 mt-3">
+          <kbd className="text-xs font-sans text-text-muted">{navigator.platform.toUpperCase().includes('MAC') ? '⌘ Enter' : 'Ctrl + Enter'}</kbd>
+          <button
+            className="btn btn-secondary"
+            onClick={() => void handleGenerate()}
+            disabled={!prompt.trim()}
+            aria-label="Generate query"
+          >
+            <Sparkles size={15} />
+            <span>{loading ? 'Generating…' : 'Generate'}</span>
+          </button>
         </div>
-      )}
-
-      {/* Result */}
-      {result && !loading && (
-        <div className="mt-4 space-y-3">
-          {result.explanation && <p className="text-sm text-text-light">{result.explanation}</p>}
-          <pre className="p-3 rounded bg-surface border border-border text-sm font-mono text-text overflow-auto whitespace-pre-wrap">
-            {result.query}
-          </pre>
-          <div className="flex items-center gap-2">
-            <button className="btn btn-secondary" onClick={() => void handleCopy()}>
-              Copy
-            </button>
+        {loading && (
+          <div role="status" className="flex items-center gap-2 text-text-muted mt-5">
+            <div className="spinner" />
+            <span>Generating query…</span>
           </div>
-        </div>
-      )}
-      <div className="mt-4 pt-3 border-t border-border flex items-center justify-end gap-2">
-        <button className="btn btn-secondary" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          className="btn btn-primary"
-          disabled={loading || !result?.query?.trim()}
-          onClick={handleUse}
-        >
-          Update query
-        </button>
+        )}
+        {error && !loading && <p className="mt-4 text-error break-words" role="alert">{error}</p>}
+        {result && !loading && (
+          <section className="mt-5 pt-4 border-t border-border space-y-3" aria-live="polite">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-semibold">Suggested query</h4>
+              <button className="btn btn-ghost" onClick={() => void handleCopy()}>
+                <Copy size={14} /> Copy
+              </button>
+            </div>
+            <pre className="query-code">{result.query}</pre>
+            {result.explanation && <p className="text-text-secondary break-words select-text">{result.explanation}</p>}
+          </section>
+        )}
       </div>
-      <p className="text-xs text-text-dim mt-2 text-right">
-        Updates the active editor. Run the query when you’re ready.
-      </p>
+      <div className="border-t border-border p-4">
+        <p className="mb-3 text-xs text-text-muted">Updates the active editor. Run the query when you’re ready.</p>
+        <div className="flex items-center justify-end gap-2">
+          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={loading || !result?.query?.trim()} onClick={handleUse}>
+            <ArrowRight size={15} /> Update query
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

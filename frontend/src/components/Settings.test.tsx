@@ -4,36 +4,20 @@ vi.mock('../monacoConfig', () => ({
   monaco: { editor: { defineTheme: vi.fn(), setTheme: vi.fn() } },
 }))
 
-// Mock ThemeContext to avoid needing ThemeProvider (which depends on Wails runtime)
-vi.mock('./contexts/ThemeContext', async () => {
-  const actual = await vi.importActual<typeof import('./contexts/ThemeContext')>('./contexts/ThemeContext')
-  return {
-    ...actual,
-    useTheme: () => ({
-      themes: [],
-      currentTheme: null,
-      setTheme: vi.fn(),
-      reloadThemes: vi.fn(),
-      openThemesDir: vi.fn(),
-      uiFontId: 'system',
-      monoFontId: 'jetbrains',
-      setUIFont: vi.fn(),
-      setMonoFont: vi.fn(),
-    }),
-  }
-})
-
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import Settings, { loadSettings, saveSettings, AppSettings } from './Settings'
 import { DebugProvider } from './contexts/DebugContext'
+import { ThemeProvider } from './contexts/ThemeContext'
+import { darkTheme, lightTheme } from '../theme'
+import { mockEventsOn } from '../test/setup'
 import { ReactNode } from 'react'
 
 // Helper to render with required providers
 const renderWithProviders = (ui: ReactNode) => {
   return render(
     <DebugProvider>
-      {ui}
+      <ThemeProvider>{ui}</ThemeProvider>
     </DebugProvider>
   )
 }
@@ -43,10 +27,13 @@ describe('Settings', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('go', { main: { App: { ...window.go?.main?.App } } })
     localStorage.clear()
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     localStorage.clear()
   })
 
@@ -88,6 +75,7 @@ describe('Settings', () => {
     })
 
     it('handles corrupted localStorage gracefully', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
       localStorage.setItem('mongopal-settings', 'invalid json')
 
       const settings = loadSettings()
@@ -149,7 +137,8 @@ describe('Settings', () => {
       expect(screen.getByRole('button', { name: /general/i })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /editor/i })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /safety/i })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /large docs/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /large documents/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /AI assistant/i })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /developer/i })).toBeInTheDocument()
     })
 
@@ -519,6 +508,132 @@ describe('Settings', () => {
     })
   })
 
+  it('loads only valid preferences and keeps unknown keys out of subsequent writes', () => {
+    localStorage.setItem('mongopal-settings', JSON.stringify({
+      queryLimit: -3, confirmDelete: null, aiModel: 'unavailable', aiEnabled: 'false',
+      ldhWarningThresholdKB: 0, ldhArrayDisplayLimit: 10, apiKey: 'unexpected',
+    }))
+    expect(loadSettings()).toMatchObject({
+      queryLimit: 50, confirmDelete: true, aiModel: 'sonnet', aiEnabled: false,
+      ldhWarningThresholdKB: 512, ldhArrayDisplayLimit: 10,
+    })
+    saveSettings(loadSettings())
+    expect(localStorage.getItem('mongopal-settings')).not.toContain('unexpected')
+  })
+
+  it('does not report a save or publish the setting if storage fails', () => {
+    renderWithProviders(<Settings onClose={mockOnClose} />)
+    const changed = vi.fn()
+    window.addEventListener('mongopal-settings-changed', changed)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    fireEvent.click(screen.getByRole('button', { name: 'Safety' }))
+    fireEvent.click(screen.getByRole('checkbox'))
+    window.removeEventListener('mongopal-settings-changed', changed)
+    expect(screen.getByRole('checkbox')).toBeChecked()
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save settings')
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('supports keyboard section navigation, including the first and last sections', () => {
+    renderWithProviders(<Settings onClose={mockOnClose} />)
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toHaveAttribute('aria-modal', 'true')
+    const current = () => screen.getByRole('button', { current: 'page' })
+    expect(current()).toHaveAccessibleName('Appearance')
+    fireEvent.keyDown(current(), { key: 'ArrowDown' })
+    expect(current()).toHaveAccessibleName('Editor')
+    expect(current()).toHaveFocus()
+    fireEvent.keyDown(current(), { key: 'End' })
+    expect(current()).toHaveAccessibleName('Developer')
+    fireEvent.keyDown(current(), { key: 'Home' })
+    expect(current()).toHaveAccessibleName('General')
+    fireEvent.keyDown(current(), { key: 'ArrowUp' })
+    expect(current()).toHaveAccessibleName('Developer')
+    fireEvent.keyDown(current(), { key: 'Escape' })
+    expect(mockOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows partial threshold edits, publishes only valid numbers and restores the last value on blur', () => {
+    renderWithProviders(<Settings onClose={mockOnClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Large documents' }))
+    expect(screen.getAllByRole('spinbutton')).toHaveLength(6)
+    const input = screen.getByRole('spinbutton', { name: 'Average document size' })
+    expect(input).toHaveAccessibleDescription(/KB/)
+    const updates: number[] = []
+    const changed = () => updates.push(loadSettings().ldhWarningThresholdKB)
+    window.addEventListener('mongopal-settings-changed', changed)
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.change(input, { target: { value: '6' } })
+    expect(input).toHaveValue(6)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(updates).toEqual([])
+    fireEvent.change(input, { target: { value: '64' } })
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.change(input, { target: { value: '16385' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue(64)
+    fireEvent.click(screen.getByText('Reset to defaults'))
+    window.removeEventListener('mongopal-settings-changed', changed)
+    expect(updates).toEqual([64, 512])
+    expect(input).toHaveValue(512)
+  })
+
+  it('previews the installed palettes, applies font choices and retains theme maintenance actions', async () => {
+    const app = window.go!.main!.App!
+    const userTheme = {
+      id: 'local', name: 'A local theme', author: 'Designer', builtin: false,
+      colors: { primary: '#123', background: '#fff', border: 'url(https://invalid.example/)' },
+    }
+    app.GetCurrentTheme = vi.fn().mockResolvedValue(darkTheme)
+    app.GetThemes = vi.fn().mockResolvedValue([darkTheme, lightTheme, userTheme])
+    app.SetTheme = vi.fn().mockResolvedValue(undefined)
+    app.OpenThemesDir = vi.fn().mockResolvedValue(undefined)
+    app.ReloadThemes = vi.fn().mockResolvedValue(undefined)
+    renderWithProviders(<Settings onClose={mockOnClose} />)
+    const custom = await screen.findByRole('button', { name: /A local theme/ })
+    expect(custom).toHaveAttribute('aria-pressed', 'false')
+    expect(custom.innerHTML).not.toContain('invalid.example')
+    expect(custom.querySelector('i')).toHaveStyle({ backgroundColor: '#112233' })
+    expect(screen.getByRole('button', { name: 'MongoPal Dark' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(custom)
+    expect(app.SetTheme).toHaveBeenCalledWith('local')
+    act(() => mockEventsOn.mock.calls.find(([name]) => name === 'theme:changed')![1](userTheme))
+    expect(custom).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.change(screen.getByLabelText('UI Font'), { target: { value: 'inter' } })
+    fireEvent.change(screen.getByLabelText('Monospace Font'), { target: { value: 'menlo' } })
+    expect(document.documentElement.style.getPropertyValue('--font-ui')).toContain('Inter')
+    expect(document.documentElement.style.getPropertyValue('--font-mono')).toContain('Menlo')
+    expect(screen.getByRole('table', { name: 'Sample results' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Open Themes Folder'))
+    await act(async () => { fireEvent.click(screen.getByText('Reload Themes')) })
+    expect(app.OpenThemesDir).toHaveBeenCalledOnce()
+    expect(app.ReloadThemes).toHaveBeenCalledOnce()
+  })
+
+  it('shows and exports expanded diagnostic entries, then clears the log', async () => {
+    const app = window.go!.main!.App!
+    app.SaveDebugLogs = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    renderWithProviders(<Settings onClose={mockOnClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Developer' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Debug logging' }))
+    expect(localStorage.getItem('mongopal-debug-enabled')).toBe('true')
+    const entry = { category: 'query', message: 'Query finished', details: { elapsed: 25 } }
+    act(() => mockEventsOn.mock.calls.find(([name]) => name === 'debug:log')![1](entry))
+    const row = screen.getByRole('button', { name: /Query finished/ })
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/"elapsed": 25/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const [text, filename] = vi.mocked(app.SaveDebugLogs).mock.calls[0]
+    expect(JSON.parse(text)).toMatchObject([{ ...entry, source: 'be' }])
+    expect(filename).toMatch(/^mongopal-debug-logs-.*[.]json$/)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByText(/No logs yet/)).toBeInTheDocument()
+  })
+
   describe('AI tab (F077)', () => {
     beforeEach(() => {
       if (window.go?.main?.App) {
@@ -530,7 +645,7 @@ describe('Settings', () => {
 
     const openAITab = async (): Promise<void> => {
       renderWithProviders(<Settings onClose={mockOnClose} />)
-      fireEvent.click(screen.getByRole('button', { name: /^ai$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^ai assistant$/i }))
       // Wait for the async status fetch to settle.
       await screen.findByText('Enable AI query assistant')
     }
@@ -538,7 +653,8 @@ describe('Settings', () => {
     it('renders AI options and privacy note', async () => {
       await openAITab()
       expect(screen.getByText('Enable AI query assistant')).toBeInTheDocument()
-      expect(screen.getByText(/only the collection's inferred schema/i)).toBeInTheDocument()
+      expect(screen.getByText(/Anthropic receives your prompt, the collection name and the inferred schema/)).toBeInTheDocument()
+      expect(screen.getByText(/document values, connection URIs or database credentials/)).toBeInTheDocument()
       expect(screen.getByText('Anthropic API key')).toBeInTheDocument()
     })
 
@@ -563,9 +679,9 @@ describe('Settings', () => {
       fireEvent.change(keyInput, { target: { value: 'sk-ant-secret' } })
       fireEvent.click(screen.getByRole('button', { name: /^set$/i }))
 
-      await waitForBinding(() => {
-        expect(window.go?.main?.App?.SetAIAPIKey).toHaveBeenCalledWith('sk-ant-secret')
-      })
+      await screen.findByText('API key saved')
+      expect(window.go?.main?.App?.SetAIAPIKey).toHaveBeenCalledWith('sk-ant-secret')
+      expect(keyInput).toHaveValue('')
 
       const stored = JSON.stringify(localStorage)
       expect(stored).not.toContain('sk-ant-secret')
@@ -575,17 +691,24 @@ describe('Settings', () => {
       if (window.go?.main?.App) {
         window.go.main.App.GetAIAPIKeyStatus = vi.fn().mockResolvedValue('configured')
       }
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
 
       renderWithProviders(<Settings onClose={mockOnClose} />)
-      fireEvent.click(screen.getByRole('button', { name: /^ai$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^ai assistant$/i }))
       await screen.findByText(/Configured \(stored in OS keyring\)/i)
 
       fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
-      await waitForBinding(() => {
-        expect(window.go?.main?.App?.ClearAIAPIKey).toHaveBeenCalled()
-      })
-      confirmSpy.mockRestore()
+      expect(screen.getByRole('alertdialog')).toHaveAccessibleName('Clear Anthropic API key?')
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+      expect(window.go?.main?.App?.ClearAIAPIKey).not.toHaveBeenCalled()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(mockOnClose).not.toHaveBeenCalled()
+      expect(window.go?.main?.App?.ClearAIAPIKey).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Clear key' }))
+      await screen.findByText('API key cleared')
+      expect(window.go?.main?.App?.ClearAIAPIKey).toHaveBeenCalledTimes(1)
     })
 
     it('surfaces a keyring read error status', async () => {
@@ -593,11 +716,25 @@ describe('Settings', () => {
         window.go.main.App.GetAIAPIKeyStatus = vi.fn().mockResolvedValue('error')
       }
       renderWithProviders(<Settings onClose={mockOnClose} />)
-      fireEvent.click(screen.getByRole('button', { name: /^ai$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^ai assistant$/i }))
 
       await screen.findByText(/Keyring error/i)
       // The input remains available so the user can retry.
       expect(screen.getByPlaceholderText(/sk-ant-/i)).toBeInTheDocument()
+    })
+
+    it('masks native keyring failures even when they include the submitted key', async () => {
+      const app = window.go!.main!.App!
+      app.SetAIAPIKey = vi.fn().mockRejectedValue(new Error('rejected sk-ant-sensitive'))
+      await openAITab()
+      const input = screen.getByLabelText('Anthropic API key')
+      expect(input).toHaveAttribute('type', 'password')
+      fireEvent.change(input, { target: { value: 'sk-ant-sensitive' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Set' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the key')
+      expect(document.body).not.toHaveTextContent('sk-ant-sensitive')
+      expect(JSON.stringify(localStorage)).not.toContain('sk-ant-sensitive')
+      expect(screen.queryByText('API key saved')).not.toBeInTheDocument()
     })
 
     it('reflects env-provided key by hiding the input', async () => {
@@ -605,23 +742,10 @@ describe('Settings', () => {
         window.go.main.App.GetAIAPIKeyStatus = vi.fn().mockResolvedValue('env')
       }
       renderWithProviders(<Settings onClose={mockOnClose} />)
-      fireEvent.click(screen.getByRole('button', { name: /^ai$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^ai assistant$/i }))
 
       await screen.findByText(/cannot be changed here/i)
       expect(screen.queryByPlaceholderText(/sk-ant-/i)).not.toBeInTheDocument()
     })
   })
 })
-
-// Small helper to await async binding assertions without importing waitFor twice.
-async function waitForBinding(fn: () => void): Promise<void> {
-  for (let i = 0; i < 50; i++) {
-    try {
-      fn()
-      return
-    } catch {
-      await new Promise((r) => setTimeout(r, 5))
-    }
-  }
-  fn()
-}

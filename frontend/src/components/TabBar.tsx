@@ -1,81 +1,13 @@
 import React, { useState, useRef, useEffect, KeyboardEvent, DragEvent, MouseEvent } from 'react'
+import { useConnection } from './contexts/ConnectionContext'
 import { useTab, Tab } from './contexts/TabContext'
 
-// =============================================================================
-// Icon Component Types
-// =============================================================================
-
-interface IconProps {
-  className?: string
-}
-
-interface PinIconProps extends IconProps {
-  filled?: boolean
-}
-
-// =============================================================================
-// Icon Components
-// =============================================================================
-
-const CloseIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
-
-const PlusIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-  </svg>
-)
-
-const PinIcon: React.FC<PinIconProps> = ({ className = "w-4 h-4", filled = false }) => (
-  <svg className={className} fill={filled ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
-  </svg>
-)
-
-const DocumentIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-  </svg>
-)
-
-const PlayIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="currentColor" viewBox="0 0 24 24">
-    <path d="M8 5v14l11-7z" />
-  </svg>
-)
-
-const SchemaIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-  </svg>
-)
-
-const EyeIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-)
-
-const EditIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-  </svg>
-)
-
-const IndexIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 6v12M15 6v12" />
-  </svg>
-)
-
-// =============================================================================
-// Context Menu Types
-// =============================================================================
+import {
+  CopyX, Eye as EyeIcon, FileJson as DocumentIcon, FolderTree as IndexIcon, Home,
+  Layers, PanelTopClose, Pencil as EditIcon, Pin, PinOff, Plus as PlusIcon,
+  Waypoints as SchemaIcon, X as CloseIcon, XSquare,
+} from 'lucide-react'
+import { ContextMenu } from './sidebar/ContextMenu'
 
 interface ContextMenuState {
   x: number
@@ -89,6 +21,7 @@ interface ContextMenuState {
 // =============================================================================
 
 export default function TabBar(): React.JSX.Element {
+  const { getConnectionById } = useConnection()
   const {
     tabs,
     activeTab,
@@ -132,14 +65,6 @@ export default function TabBar(): React.JSX.Element {
     }
   }, [activeTab])
 
-  // Close context menu on click outside
-  useEffect(() => {
-    if (!contextMenu) return
-    const handleClick = (): void => setContextMenu(null)
-    document.addEventListener('click', handleClick)
-    return () => document.removeEventListener('click', handleClick)
-  }, [contextMenu])
-
   // Focus input when editing
   useEffect(() => {
     if (editingTabId && editInputRef.current) {
@@ -150,8 +75,9 @@ export default function TabBar(): React.JSX.Element {
 
   if (tabs.length === 0) {
     return (
-      <div className="h-9 bg-surface-secondary border-b border-border flex items-center px-2 titlebar-drag">
-        <span className="text-xs text-text-muted">No open tabs</span>
+      <div className="workspace-strip titlebar-drag">
+        <span className="tab active welcome-tab"><Home size={14}/>Welcome</span>
+        <span className="sr-only">No open tabs</span>
         {canReopenClosedTab && (
           <button className="ml-3 text-xs text-primary titlebar-no-drag" onClick={reopenClosedTab}>Reopen Closed Tab</button>
         )}
@@ -168,10 +94,10 @@ export default function TabBar(): React.JSX.Element {
   const sameCollectionTabs = new Set(
     tabs.filter(tab => tab.type === 'collection').map(tab => tab.collection).filter((collection, _index, values) => values.filter(value => value === collection).length > 1)
   )
-  const tabNamespace = (tab: Tab): string => `${tab.connectionId} / ${tab.database} / ${tab.collection}`
+  const tabNamespace = (tab: Tab): string => `${getConnectionById(tab.connectionId)?.name || tab.connectionId} / ${tab.database} / ${tab.collection}`
   const tabLabel = (tab: Tab): string => {
     if (tab.type === 'collection' && tab.label === tab.collection && sameCollectionTabs.has(tab.collection)) {
-      return `${tab.collection} · ${tab.database} · ${tab.connectionId}`
+      return `${tab.collection} · ${tab.database} · ${getConnectionById(tab.connectionId)?.name || tab.connectionId}`
     }
     return tab.label
   }
@@ -213,6 +139,7 @@ export default function TabBar(): React.JSX.Element {
 
   const handleContextMenu = (e: MouseEvent<HTMLDivElement>, tab: Tab): void => {
     e.preventDefault()
+    e.currentTarget.querySelector<HTMLButtonElement>('.tab-trigger')?.focus({ preventScroll: true })
     setContextMenu({
       x: e.clientX,
       y: e.clientY,
@@ -243,15 +170,23 @@ export default function TabBar(): React.JSX.Element {
     }
   }
 
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, tabId: string): void => {
-    if (e.key === 'Enter' || e.key === ' ') {
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, tabId: string): void => {
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
       e.preventDefault()
-      setActiveTab(tabId)
+      const bounds = e.currentTarget.getBoundingClientRect()
+      setContextMenu({ tabId, x: bounds.left, y: bounds.bottom, pinned: !!tabs.find(tab => tab.id === tabId)?.pinned })
+    } else if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault()
+      const index = sortedTabs.findIndex(tab => tab.id === tabId)
+      const next = e.key === 'Home' ? sortedTabs[0] : e.key === 'End' ? sortedTabs[sortedTabs.length - 1]
+        : sortedTabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
+      tabRefs.current[next.id]?.querySelector<HTMLButtonElement>('.tab-trigger')?.focus()
+      setActiveTab(next.id)
     }
   }
 
   return (
-    <div className="h-9 bg-surface-secondary border-b border-border flex items-center overflow-x-auto overflow-y-hidden titlebar-drag">
+    <div className="workspace-strip titlebar-drag" role="navigation" aria-label="Open tabs">
       {sortedTabs.map(tab => (
         <div
           key={tab.id}
@@ -268,23 +203,19 @@ export default function TabBar(): React.JSX.Element {
           onDragLeave={handleDragLeave}
           onDrop={(e) => handleDrop(e, tab)}
           onDragEnd={handleDragEnd}
-          tabIndex={0}
-          role="tab"
-          aria-selected={activeTab === tab.id}
           title={tabNamespace(tab)}
-          onKeyDown={(e) => handleTabKeyDown(e, tab.id)}
         >
           {/* Connection color indicator */}
           {tab.color && (
             <span
-              className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full"
+              className="tab-color"
               style={{ backgroundColor: tab.color }}
             />
           )}
 
           {/* Pin indicator */}
           {tab.pinned && (
-            <PinIcon className="w-3 h-3 text-primary flex-shrink-0" filled />
+            <Pin size={12} className="text-primary" fill="currentColor"/>
           )}
 
           {/* Tab type icon */}
@@ -295,11 +226,11 @@ export default function TabBar(): React.JSX.Element {
           ) : tab.type === 'insert' ? (
             <PlusIcon className="w-3.5 h-3.5 text-primary flex-shrink-0" />
           ) : tab.type === 'schema' ? (
-            <SchemaIcon className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
+            <SchemaIcon size={14} className="text-primary" />
           ) : tab.type === 'indexes' ? (
-            <IndexIcon className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+            <IndexIcon size={14} className="text-primary" />
           ) : (
-            <PlayIcon className="w-3 h-3 text-primary flex-shrink-0" />
+            <Layers size={15} className="tab-collection"/>
           )}
 
           {/* Tab label - editable or static */}
@@ -307,6 +238,7 @@ export default function TabBar(): React.JSX.Element {
             <input
               ref={editInputRef}
               type="text"
+              aria-label="Rename tab"
               className="bg-surface-hover text-text-light text-xs px-2 py-0.5 rounded w-48 outline-none"
               value={editValue}
               onChange={(e) => setEditValue(e.target.value)}
@@ -319,7 +251,15 @@ export default function TabBar(): React.JSX.Element {
               spellCheck={false}
             />
           ) : (
-            <span className="truncate max-w-[150px]" title={tabNamespace(tab)}>{tabLabel(tab)}</span>
+            <button
+              type="button"
+              className="tab-trigger truncate max-w-[150px]"
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+              onKeyDown={event => handleTabKeyDown(event, tab.id)}
+              title={tabNamespace(tab)}
+            >
+              {tabLabel(tab)}
+            </button>
           )}
 
           {/* Dirty indicator dot - show when document has unsaved changes */}
@@ -330,7 +270,7 @@ export default function TabBar(): React.JSX.Element {
             />
           )}
 
-          {tab.type === 'document' && tab.viewOnly && editingTabId !== tab.id && (
+          {tab.type === 'document' && tab.viewOnly && !getConnectionById(tab.connectionId)?.readOnly && editingTabId !== tab.id && (
             <button
               className="icon-btn p-0.5 hover:bg-surface-active rounded text-info flex-shrink-0"
               onClick={(e) => {
@@ -374,63 +314,23 @@ export default function TabBar(): React.JSX.Element {
         <PlusIcon className="w-4 h-4" />
       </button>
 
-      {/* Context menu */}
       {contextMenu && (
-        <div
-          className="fixed bg-surface border border-border rounded-lg shadow-xl py-1 z-50 min-w-[120px]"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-        >
-          <button
-            className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
-            onClick={() => {
+        <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}
+          items={[
+            { label: 'Rename', icon: EditIcon, onClick: () => {
               const tab = tabs.find(t => t.id === contextMenu.tabId)
               if (tab) handleDoubleClick(tab)
-              setContextMenu(null)
-            }}
-          >
-            Rename
-          </button>
-          <button
-            className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
-            onClick={() => {
-              if (pinTab) pinTab(contextMenu.tabId)
-              setContextMenu(null)
-            }}
-          >
-            {contextMenu.pinned ? 'Unpin' : 'Pin'}
-          </button>
-          <div className="border-t border-border my-1" />
-          <button
-            className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
-            onClick={() => {
-              // Close all unpinned tabs except the right-clicked one
-              closeTabs(tabs.filter(t => !t.pinned && t.id !== contextMenu.tabId).map(t => t.id))
-              setContextMenu(null)
-            }}
-          >
-            Close Others
-          </button>
-          <button
-            className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-text-light hover:bg-surface-hover"
-            onClick={() => {
-              // Close all unpinned tabs
-              closeTabs(tabs.filter(t => !t.pinned).map(t => t.id))
-              setContextMenu(null)
-            }}
-          >
-            Close All
-          </button>
-          <div className="border-t border-border my-1" />
-          <button
-            className="context-menu-item w-full px-3 py-1.5 text-left text-sm text-error hover:bg-surface-hover"
-            onClick={() => {
-              closeTab(contextMenu.tabId)
-              setContextMenu(null)
-            }}
-          >
-            Close Tab
-          </button>
-        </div>
+            }},
+            { label: contextMenu.pinned ? 'Unpin' : 'Pin', icon: contextMenu.pinned ? PinOff : Pin,
+              onClick: () => pinTab?.(contextMenu.tabId) },
+            { type: 'separator' },
+            { label: 'Close Others', icon: CopyX,
+              onClick: () => closeTabs(tabs.filter(t => !t.pinned && t.id !== contextMenu.tabId).map(t => t.id)) },
+            { label: 'Close All', icon: PanelTopClose,
+              onClick: () => closeTabs(tabs.filter(t => !t.pinned).map(t => t.id)) },
+            { type: 'separator' },
+            { label: 'Close Tab', icon: XSquare, onClick: () => closeTab(contextMenu.tabId) },
+          ]}/>
       )}
     </div>
   )

@@ -6,11 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
@@ -84,6 +83,69 @@ func (s *Service) PreviewCollectionsImportFilePath(filePath string) (*types.Coll
 	return preview, nil
 }
 
+type collectionArchive struct {
+	name          string
+	docs, indexes *zip.File
+}
+
+// Match the complete source namespace in both preview and execution. Two
+// databases in one archive can contain identically named collections.
+func selectedCollections(files []*zip.File, opts types.ImportOptions) ([]collectionArchive, error) {
+	requested := make(map[string]bool, len(opts.Collections))
+	for _, name := range opts.Collections {
+		requested[name] = true
+	}
+	byName := make(map[string]collectionArchive)
+	for _, file := range files {
+		relative, match := strings.CutPrefix(file.Name, opts.SourceDatabase+"/")
+		if !match {
+			continue
+		}
+		separator := strings.LastIndexByte(relative, '/')
+		if separator < 1 {
+			continue
+		}
+		name, kind := relative[:separator], relative[separator+1:]
+		if len(requested) > 0 && !requested[name] {
+			continue
+		}
+		entry := byName[name]
+		entry.name = name
+		switch kind {
+		case "documents.ndjson":
+			if entry.docs != nil {
+				return nil, fmt.Errorf("duplicate document entry for %s.%s", opts.SourceDatabase, name)
+			}
+			entry.docs = file
+		case "indexes.json":
+			if entry.indexes != nil {
+				return nil, fmt.Errorf("duplicate index entry for %s.%s", opts.SourceDatabase, name)
+			}
+			entry.indexes = file
+		default:
+			continue
+		}
+		byName[name] = entry
+	}
+	for name := range requested {
+		if byName[name].docs == nil {
+			return nil, fmt.Errorf("missing documents for %s.%s", opts.SourceDatabase, name)
+		}
+	}
+	entries := make([]collectionArchive, 0, len(byName))
+	for _, entry := range byName {
+		if entry.docs == nil {
+			return nil, fmt.Errorf("missing documents for %s.%s", opts.SourceDatabase, entry.name)
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("no collections found for %s", opts.SourceDatabase)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
+	return entries, nil
+}
+
 // DryRunImportCollections previews what an import would do to a single database.
 func (s *Service) DryRunImportCollections(connID, dbName string, opts types.ImportOptions) (*types.ImportResult, error) {
 	if opts.FilePath == "" {
@@ -115,45 +177,18 @@ func (s *Service) DryRunImportCollections(connID, dbName string, opts types.Impo
 		Collections: []types.CollectionImportResult{},
 	}
 
-	// Build set of selected collections for filtering
-	selectedColls := make(map[string]bool)
-	for _, c := range opts.Collections {
-		selectedColls[c] = true
+	collections, err := selectedCollections(zipReader.File, opts)
+	if err != nil {
+		return nil, err
 	}
-
-	// Build map of files in zip by collection (only from source database)
-	collectionFiles := make(map[string]*zip.File)
-	for _, file := range zipReader.File {
-		if strings.HasSuffix(file.Name, "/documents.ndjson") {
-			parts := strings.Split(file.Name, "/")
-			// Path format: dbName/collName/documents.ndjson
-			if len(parts) >= 3 {
-				sourceDb := parts[0]
-				collName := parts[len(parts)-2]
-				// Filter by source database
-				if sourceDb != opts.SourceDatabase {
-					continue
-				}
-				// Filter by selected collections if specified
-				if len(selectedColls) > 0 && !selectedColls[collName] {
-					continue
-				}
-				collectionFiles[collName] = file
-			}
-		}
-	}
-
-	totalCollections := len(collectionFiles)
-	collIdx := 0
-
-	for collName, file := range collectionFiles {
-		collIdx++
+	for i, files := range collections {
+		collName := files.name
 		s.state.EmitEvent("import:progress", types.ImportProgress{
 			Phase:           "previewing",
 			Database:        dbName,
 			Collection:      collName,
-			CollectionIndex: collIdx,
-			CollectionTotal: totalCollections,
+			CollectionIndex: i + 1,
+			CollectionTotal: len(collections),
 		})
 
 		collResult := types.CollectionImportResult{
@@ -172,12 +207,13 @@ func (s *Service) DryRunImportCollections(connID, dbName string, opts types.Impo
 		}
 
 		// Count documents in the export file and check for existing IDs
-		rc, err := file.Open()
+		rc, err := files.docs.Open()
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("open %s: %w", files.docs.Name, err)
 		}
 
 		var allIDs []interface{}
+		var validDocs int64
 		scanner := bufio.NewScanner(rc)
 		scanner.Buffer(make([]byte, 1024*1024), 16*1024*1024)
 
@@ -191,20 +227,25 @@ func (s *Service) DryRunImportCollections(connID, dbName string, opts types.Impo
 				collResult.DocumentsParseError++
 				continue
 			}
+			validDocs++
 			if id, ok := doc["_id"]; ok {
 				allIDs = append(allIDs, id)
 			}
 		}
 		rc.Close()
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("read %s: %w", files.docs.Name, err)
+		}
+		result.DocumentsParseError += collResult.DocumentsParseError
 
 		// For skip mode, check how many already exist
 		if opts.Mode == "skip" {
 			existingCount := countExistingIds(coll, allIDs)
 			collResult.DocumentsSkipped = existingCount
-			collResult.DocumentsInserted = int64(len(allIDs)) - existingCount
+			collResult.DocumentsInserted = validDocs - existingCount
 		} else {
 			// Override mode: all documents will be inserted after drop
-			collResult.DocumentsInserted = int64(len(allIDs))
+			collResult.DocumentsInserted = validDocs
 		}
 
 		result.DocumentsInserted += collResult.DocumentsInserted
@@ -231,7 +272,7 @@ func (s *Service) ImportCollections(connID, dbName string, opts types.ImportOpti
 		return nil, fmt.Errorf("no source database specified")
 	}
 
-	client, err := s.state.GetClient(connID)
+	client, err := s.state.GetWriteClient(connID)
 	if err != nil {
 		return nil, err
 	}
@@ -259,11 +300,11 @@ func (s *Service) ImportCollections(connID, dbName string, opts types.ImportOpti
 	}
 
 	// Create cancellable context
-	importCtx, importCancel := context.WithCancel(context.Background())
-	s.state.SetImportCancel(importCancel)
-	s.state.ResetImportPause() // Reset pause state at start
-	defer s.state.ClearImportCancel()
-	defer s.state.ResetImportPause()
+	importCtx, err := s.state.StartImport()
+	if err != nil {
+		return nil, err
+	}
+	defer s.state.FinishImport()
 
 	result := &types.ImportResult{
 		Databases: []types.DatabaseImportResult{},
@@ -275,41 +316,22 @@ func (s *Service) ImportCollections(connID, dbName string, opts types.ImportOpti
 		Collections: []types.CollectionImportResult{},
 	}
 
-	// Build set of selected collections for filtering
-	selectedColls := make(map[string]bool)
-	for _, c := range opts.Collections {
-		selectedColls[c] = true
+	collections, err := selectedCollections(zipReader.File, opts)
+	if err != nil {
+		return nil, err
+	}
+	selectedColls := make(map[string]bool, len(collections))
+	for _, files := range collections {
+		selectedColls[files.name] = true
 	}
 
-	// Build map of files in zip by collection
-	type collFiles struct {
-		docs    *zip.File
-		indexes *zip.File
+	result.Databases = append(result.Databases, dbResult)
+	target := &result.Databases[0]
+	cancelled := func() (*types.ImportResult, error) {
+		result.Cancelled = true
+		s.state.EmitEvent("import:cancelled", result)
+		return result, nil
 	}
-	collections := make(map[string]*collFiles)
-
-	for _, file := range zipReader.File {
-		parts := strings.Split(file.Name, "/")
-		if len(parts) >= 2 {
-			collName := parts[len(parts)-2]
-			// Filter by selected collections if specified
-			if len(selectedColls) > 0 && !selectedColls[collName] {
-				continue
-			}
-			if collections[collName] == nil {
-				collections[collName] = &collFiles{}
-			}
-			if strings.HasSuffix(file.Name, "/documents.ndjson") {
-				collections[collName].docs = file
-			} else if strings.HasSuffix(file.Name, "/indexes.json") {
-				collections[collName].indexes = file
-			}
-		}
-	}
-
-	totalCollections := len(collections)
-	collIdx := 0
-	cancelled := false
 
 	// Calculate total docs for ETA from manifest
 	var totalDocs int64
@@ -317,7 +339,7 @@ func (s *Service) ImportCollections(connID, dbName string, opts types.ImportOpti
 	for _, db := range manifest.Databases {
 		if db.Name == opts.SourceDatabase {
 			for _, coll := range db.Collections {
-				if len(selectedColls) == 0 || selectedColls[coll.Name] {
+				if selectedColls[coll.Name] {
 					totalDocs += coll.DocCount
 					collDocCounts[coll.Name] = coll.DocCount
 				}
@@ -327,271 +349,61 @@ func (s *Service) ImportCollections(connID, dbName string, opts types.ImportOpti
 	}
 	var processedDocs int64
 
-	// Get collection names for remaining tracking
-	collectionNames := make([]string, 0, len(collections))
-	for name := range collections {
-		collectionNames = append(collectionNames, name)
-	}
-
-	// Helper to emit error event with partial results
-	emitError := func(errMsg string, failedColl string, collIdx int) {
-		var remaining []string
-		for i := collIdx; i < len(collectionNames); i++ {
-			remaining = append(remaining, collectionNames[i])
+	for i, files := range collections {
+		name := files.name
+		coll := db.Collection(name)
+		progress := types.ImportProgress{
+			Database: dbName, Collection: name,
+			CollectionIndex: i + 1, CollectionTotal: len(collections),
+			Total: collDocCounts[name], ProcessedDocs: processedDocs, TotalDocs: totalDocs,
 		}
-		// For collection imports, remaining databases is just the current database with remaining collections
-		s.state.EmitEvent("import:error", types.ImportErrorResult{
-			Error:            errMsg,
-			PartialResult:    *result,
-			FailedDatabase:   dbName,
-			FailedCollection: failedColl,
-		})
-	}
-
-	for collName, files := range collections {
-		// Check for cancellation
-		select {
-		case <-importCtx.Done():
-			cancelled = true
-		default:
+		if !s.state.WaitIfImportPaused(importCtx) {
+			return cancelled()
 		}
-		if cancelled {
-			break
-		}
-
-		collIdx++
-		collResult := types.CollectionImportResult{
-			Name: collName,
-		}
-
-		coll := db.Collection(collName)
-
-		// For override mode, drop the collection first
 		if opts.Mode == "override" {
-			ctx, cancel := core.ContextWithTimeout()
-			coll.Drop(ctx)
-			cancel()
-		}
-
-		// Import documents
-		if files.docs != nil {
-			s.state.EmitEvent("import:progress", types.ImportProgress{
-				Phase:           "importing",
-				Database:        dbName,
-				Collection:      collName,
-				CollectionIndex: collIdx,
-				CollectionTotal: totalCollections,
-				Total:           collDocCounts[collName],
-				ProcessedDocs:   processedDocs,
-				TotalDocs:       totalDocs,
-			})
-
-			rc, err := files.docs.Open()
+			// Never drop a target for an unsupported or unreadable archive entry.
+			reader, err := files.docs.Open()
 			if err != nil {
-				continue
+				return s.importFailure(result, fmt.Errorf("open %s: %w", files.docs.Name, err), dbName, name, nil)
 			}
-
-			scanner := bufio.NewScanner(rc)
-			scanner.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-
-			var batch []interface{}
-			const batchSize = 1000
-			var docCount int64
-
-			for scanner.Scan() {
-				// Check for pause/cancellation
-				if docCount%100 == 0 {
-					// Wait if paused (also checks for cancellation)
-					if !s.state.WaitIfImportPaused(importCtx) {
-						cancelled = true
-						break
-					}
-					// Also check context directly
-					select {
-					case <-importCtx.Done():
-						cancelled = true
-					default:
-					}
-					if cancelled {
-						break
-					}
-				}
-
-				line := scanner.Bytes()
-				if len(line) == 0 {
-					continue
-				}
-				var doc bson.M
-				if err := bson.UnmarshalExtJSON(line, true, &doc); err != nil {
-					collResult.DocumentsParseError++
-					result.DocumentsParseError++
-					continue
-				}
-				batch = append(batch, doc)
-				docCount++
-
-				if len(batch) >= batchSize {
-					if opts.Mode == "skip" {
-						inserted, skipped, insertErr := insertBatchSkipDuplicates(coll, batch)
-						if insertErr != nil {
-							// Fatal error - save partial results and emit error event
-							collResult.DocumentsInserted += inserted
-							collResult.DocumentsSkipped += skipped
-							result.DocumentsInserted += collResult.DocumentsInserted
-							result.DocumentsSkipped += collResult.DocumentsSkipped
-							dbResult.Collections = append(dbResult.Collections, collResult)
-							result.Databases = append(result.Databases, dbResult)
-							emitError(insertErr.Error(), collName, collIdx)
-							return result, insertErr
-						}
-						collResult.DocumentsInserted += inserted
-						collResult.DocumentsSkipped += skipped
-					} else {
-						ctx, cancel := core.ContextWithTimeout()
-						res, insertErr := coll.InsertMany(ctx, batch, options.InsertMany().SetOrdered(false))
-						cancel()
-						if insertErr != nil {
-							// Check if it's a fatal error (not bulk write)
-							if _, ok := insertErr.(mongo.BulkWriteException); !ok {
-								result.DocumentsInserted += collResult.DocumentsInserted
-								result.DocumentsSkipped += collResult.DocumentsSkipped
-								dbResult.Collections = append(dbResult.Collections, collResult)
-								result.Databases = append(result.Databases, dbResult)
-								emitError(insertErr.Error(), collName, collIdx)
-								return result, insertErr
-							}
-						}
-						if res != nil {
-							collResult.DocumentsInserted += int64(len(res.InsertedIDs))
-						}
-					}
-					batch = batch[:0]
-
-					s.state.EmitEvent("import:progress", types.ImportProgress{
-						Phase:           "importing",
-						Database:        dbName,
-						Collection:      collName,
-						Current:         docCount,
-						Total:           collDocCounts[collName],
-						CollectionIndex: collIdx,
-						CollectionTotal: totalCollections,
-						ProcessedDocs:   processedDocs + docCount,
-						TotalDocs:       totalDocs,
-					})
-				}
+			reader.Close()
+			progress.Phase = "dropping"
+			s.state.EmitEvent("import:progress", progress)
+			if !s.state.WaitIfImportPaused(importCtx) {
+				return cancelled()
 			}
-			rc.Close()
-
-			// Update cumulative processed count
-			processedDocs += docCount
-
-			// Insert remaining batch
-			if len(batch) > 0 && !cancelled {
-				if opts.Mode == "skip" {
-					inserted, skipped, insertErr := insertBatchSkipDuplicates(coll, batch)
-					if insertErr != nil {
-						// Fatal error - save partial results and emit error event
-						collResult.DocumentsInserted += inserted
-						collResult.DocumentsSkipped += skipped
-						result.DocumentsInserted += collResult.DocumentsInserted
-						result.DocumentsSkipped += collResult.DocumentsSkipped
-						dbResult.Collections = append(dbResult.Collections, collResult)
-						result.Databases = append(result.Databases, dbResult)
-						emitError(insertErr.Error(), collName, collIdx)
-						return result, insertErr
-					}
-					collResult.DocumentsInserted += inserted
-					collResult.DocumentsSkipped += skipped
-				} else {
-					ctx, cancel := core.ContextWithTimeout()
-					res, insertErr := coll.InsertMany(ctx, batch, options.InsertMany().SetOrdered(false))
-					cancel()
-					if insertErr != nil {
-						// Check if it's a fatal error (not bulk write)
-						if _, ok := insertErr.(mongo.BulkWriteException); !ok {
-							result.DocumentsInserted += collResult.DocumentsInserted
-							result.DocumentsSkipped += collResult.DocumentsSkipped
-							dbResult.Collections = append(dbResult.Collections, collResult)
-							result.Databases = append(result.Databases, dbResult)
-							emitError(insertErr.Error(), collName, collIdx)
-							return result, insertErr
-						}
-					}
-					if res != nil {
-						collResult.DocumentsInserted += int64(len(res.InsertedIDs))
-					}
-				}
+			ctx, cancel := context.WithTimeout(importCtx, core.DefaultQueryTimeout)
+			err = coll.Drop(ctx)
+			cancel()
+			if importCtx.Err() != nil {
+				return cancelled()
+			}
+			if err != nil {
+				return s.importFailure(result, fmt.Errorf("drop collection %s: %w", name, err), dbName, name, nil)
 			}
 		}
 
-		// Import indexes
-		if files.indexes != nil && !cancelled {
-			rc, err := files.indexes.Open()
-			if err == nil {
-				var indexes []bson.M
-				json.NewDecoder(rc).Decode(&indexes)
-				rc.Close()
-
-				for _, idx := range indexes {
-					keys, ok := idx["key"].(map[string]interface{})
-					if !ok {
-						continue
-					}
-					// Convert keys to bson.D with proper int32 values
-					keyDoc := bson.D{}
-					for k, v := range keys {
-						// JSON numbers decode as float64, MongoDB expects int32 for sort direction
-						if f, ok := v.(float64); ok {
-							keyDoc = append(keyDoc, bson.E{Key: k, Value: int32(f)})
-						} else {
-							keyDoc = append(keyDoc, bson.E{Key: k, Value: v})
-						}
-					}
-					indexOpts := options.Index()
-					indexName := ""
-					// Add options if present
-					if name, ok := idx["name"].(string); ok {
-						indexName = name
-						indexOpts.SetName(name)
-					}
-					if unique, ok := idx["unique"].(bool); ok && unique {
-						indexOpts.SetUnique(true)
-					}
-					if sparse, ok := idx["sparse"].(bool); ok && sparse {
-						indexOpts.SetSparse(true)
-					}
-					ctx, cancel := core.ContextWithTimeout()
-					_, indexErr := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
-						Keys:    keyDoc,
-						Options: indexOpts,
-					})
-					cancel()
-
-					// Track index creation errors
-					if indexErr != nil {
-						errMsg := fmt.Sprintf("Failed to create index '%s': %v", indexName, indexErr)
-						collResult.IndexErrors = append(collResult.IndexErrors, errMsg)
-						result.Errors = append(result.Errors, fmt.Sprintf("[%s] %s", collName, errMsg))
-					}
-				}
-			}
+		progress.Phase = "importing"
+		s.state.EmitEvent("import:progress", progress)
+		target.Collections = append(target.Collections, types.CollectionImportResult{Name: name})
+		summary := &target.Collections[len(target.Collections)-1]
+		err = s.restoreDocuments(importCtx, files.docs, coll, progress, result, summary)
+		if importCtx.Err() != nil {
+			return cancelled()
 		}
-
-		result.DocumentsInserted += collResult.DocumentsInserted
-		result.DocumentsSkipped += collResult.DocumentsSkipped
-		dbResult.Collections = append(dbResult.Collections, collResult)
+		if err != nil {
+			return s.importFailure(result, err, dbName, name, nil)
+		}
+		processedDocs += summary.DocumentsInserted + summary.DocumentsSkipped + summary.DocumentsParseError
+		s.restoreIndexes(importCtx, files.indexes, coll, result, summary)
+		if importCtx.Err() != nil {
+			return cancelled()
+		}
 	}
-
-	result.Databases = append(result.Databases, dbResult)
 
 	// Add summary error if there were parse failures
 	if result.DocumentsParseError > 0 {
 		result.Errors = append(result.Errors, fmt.Sprintf("%d document(s) failed to parse and were skipped", result.DocumentsParseError))
-	}
-
-	if cancelled {
-		s.state.EmitEvent("import:cancelled", result)
-		return result, fmt.Errorf("import cancelled")
 	}
 
 	s.state.EmitEvent("import:complete", result)

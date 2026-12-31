@@ -1,214 +1,102 @@
-import type { ConnectionFormData, ConnectionType, HostPort } from '../ConnectionFormTypes';
-import type { ValidationError } from '../ConnectionFormTypes';
-import { FieldWithError } from '../components/FieldWithError';
+import { Plus, X } from 'lucide-react'
+import type { ConnectionFormData, ConnectionType, HostPort, ValidationError } from '../ConnectionFormTypes'
+import type { Folder } from '../../contexts/ConnectionContext'
+import { folderPath } from '../connectionDirectory'
+import { FieldWithError } from '../components/FieldWithError'
 
 interface ConnectionTabProps {
-  data: ConnectionFormData;
-  errors: ValidationError[];
-  folders: Array<{ id: string; name: string }>;
-  onChange: (updates: Partial<ConnectionFormData>) => void;
-  showAdvanced?: boolean;
+  data: ConnectionFormData
+  errors: ValidationError[]
+  folders: Folder[]
+  onChange: (updates: Partial<ConnectionFormData>) => void
 }
 
-export function ConnectionTab({ data, errors, folders, onChange, showAdvanced }: ConnectionTabProps) {
-  const getError = (field: string) => errors.find(e => e.field === field && e.severity === 'error')?.message;
-
-  const handleConnectionTypeChange = (type: ConnectionType) => {
-    const updates: Partial<ConnectionFormData> = { connectionType: type };
-
-    // Initialize hosts if empty for non-SRV types
-    if ((type === 'standalone' || type === 'replicaset' || type === 'sharded') && data.hosts.length === 0) {
-      updates.hosts = [{ host: 'localhost', port: 27017 }];
-    }
-
-    // Initialize srvHostname if empty for SRV type
-    if (type === 'srv' && !data.srvHostname) {
-      updates.srvHostname = '';
-    }
-
-    onChange(updates);
-  };
-
-  const handleHostChange = (index: number, field: keyof HostPort, value: string | number) => {
-    const newHosts = [...data.hosts];
-    newHosts[index] = { ...newHosts[index], [field]: value };
-    onChange({ hosts: newHosts });
-  };
-
-  const addHost = () => {
-    onChange({ hosts: [...data.hosts, { host: '', port: 27017 }] });
-  };
-
-  const removeHost = (index: number) => {
-    if (data.hosts.length > 1) {
-      const newHosts = data.hosts.filter((_, i) => i !== index);
-      onChange({ hosts: newHosts });
-    }
-  };
-
+export function ConnectionIdentityFields({ data, errors, folders, onChange }: ConnectionTabProps) {
+  const folderMap = new Map(folders.map(folder => [folder.id, folder]))
   return (
-    <div className="space-y-4 p-4">
-      {/* Connection Name */}
-      <FieldWithError
-        label="Connection Name"
-        error={getError('name')}
-        required
-      >
-        <input
-          type="text"
-          value={data.name}
-          onChange={e => onChange({ name: e.target.value })}
-          className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-          placeholder="My MongoDB Connection"
-          data-testid="connection-name"
-        />
+    <div className="connection-grid">
+      <FieldWithError field="name" label="Connection Name" errors={errors} required>
+        <input value={data.name} onChange={event => onChange({ name: event.target.value })} className="input"
+          placeholder="My MongoDB Connection" data-testid="connection-name" data-dialog-initial />
       </FieldWithError>
-
-      {/* Folder */}
-      <FieldWithError label="Folder">
-        <select
-          value={data.folderId || ''}
-          onChange={e => onChange({ folderId: e.target.value })}
-          className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-        >
+      <FieldWithError field="folderId" label="Folder">
+        <select value={data.folderId ?? ''} onChange={event => onChange({ folderId: event.target.value })} className="input">
           <option value="">No folder</option>
-          {folders.map(folder => (
-            <option key={folder.id} value={folder.id}>
-              {folder.name}
-            </option>
-          ))}
+          {folders.map(folder => <option key={folder.id} value={folder.id}>{folderPath(folderMap, folder.id)}</option>)}
         </select>
-      </FieldWithError>
-
-      {/* Connection Type */}
-      <FieldWithError label="Connection Type" required>
-        <select
-          value={data.connectionType}
-          onChange={e => handleConnectionTypeChange(e.target.value as ConnectionType)}
-          className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-          data-testid="connection-type-select"
-        >
-          <option value="standalone">Standalone</option>
-          <option value="replicaset">Replica Set</option>
-          <option value="sharded">Sharded Cluster</option>
-          <option value="srv">DNS SRV</option>
-        </select>
-      </FieldWithError>
-
-      {/* Conditional rendering based on connection type */}
-      {data.connectionType === 'srv' ? (
-        <FieldWithError
-          label="SRV Hostname"
-          error={getError('srvHostname')}
-          helpText="e.g., cluster0.mongodb.net"
-          required
-        >
-          <input
-            type="text"
-            value={data.srvHostname}
-            onChange={e => onChange({ srvHostname: e.target.value })}
-            className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-            placeholder="cluster0.mongodb.net"
-            data-testid="srv-hostname"
-          />
-        </FieldWithError>
-      ) : (
-        <>
-          {/* Hosts */}
-          <div className="space-y-3">
-            <label className="block text-sm font-medium text-text">
-              {data.connectionType === 'replicaset' && 'Replica Set Hosts'}
-              {data.connectionType === 'sharded' && 'Mongos Routers'}
-              {data.connectionType === 'standalone' && 'Host'}
-              <span className="text-error ml-1 font-bold">*</span>
-            </label>
-            {data.hosts.map((host, index) => {
-              // In basic mode, only show the first host (unless multi-host type)
-              const isMultiHostType = data.connectionType === 'replicaset' || data.connectionType === 'sharded';
-              if (!showAdvanced && !isMultiHostType && index > 0) return null;
-              return (
-                <div key={index} className="flex gap-2 items-start p-3 bg-surface/50 rounded-md border border-border">
-                  <FieldWithError
-                    label=""
-                    error={getError(`hosts[${index}].host`)}
-                  >
-                    <input
-                      type="text"
-                      value={host.host}
-                      onChange={e => handleHostChange(index, 'host', e.target.value)}
-                      className="flex-1 px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                      placeholder="localhost or 192.168.1.1"
-                    />
-                  </FieldWithError>
-                  <FieldWithError
-                    label=""
-                    error={getError(`hosts[${index}].port`)}
-                  >
-                    <input
-                      type="number"
-                      value={host.port}
-                      onChange={e => handleHostChange(index, 'port', parseInt(e.target.value, 10) || 27017)}
-                      className="w-24 px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                      min={1}
-                      max={65535}
-                    />
-                  </FieldWithError>
-                  {(data.connectionType === 'replicaset' || data.connectionType === 'sharded') && data.hosts.length > 1 && (
-                    <button
-                      onClick={() => removeHost(index)}
-                      className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                      title="Remove host"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {(data.connectionType === 'replicaset' || data.connectionType === 'sharded') && (
-              <button
-                onClick={addHost}
-                className="px-3 py-1.5 bg-surface-hover hover:bg-surface-active text-text text-sm rounded-md transition-colors w-full"
-              >
-                + Add Host
-              </button>
-            )}
-          </div>
-
-          {/* Replica Set Name */}
-          {data.connectionType === 'replicaset' && (
-            <FieldWithError
-              label="Replica Set Name"
-              error={getError('replicaSetName')}
-              helpText="e.g., rs0"
-              required
-            >
-              <input
-                type="text"
-                value={data.replicaSetName || ''}
-                onChange={e => onChange({ replicaSetName: e.target.value })}
-                className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                placeholder="rs0"
-                data-testid="replica-set-name"
-              />
-            </FieldWithError>
-          )}
-        </>
-      )}
-
-      {/* Default Database */}
-      <FieldWithError
-        label="Default Database"
-        helpText="Optional - database to use for authentication"
-      >
-        <input
-          type="text"
-          value={data.defaultDatabase || ''}
-          onChange={e => onChange({ defaultDatabase: e.target.value })}
-          className="w-full px-2 py-1.5 bg-surface border border-border rounded text-text text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-          placeholder="mydb"
-        />
       </FieldWithError>
     </div>
-  );
+  )
+}
+
+export function ConnectionTab(props: ConnectionTabProps) {
+  const { data, errors, onChange } = props
+  const multiple = data.connectionType === 'replicaset' || data.connectionType === 'sharded'
+
+  function updateType(connectionType: ConnectionType) {
+    const hosts = data.hosts.length ? data.hosts : [{ host: 'localhost', port: 27017 }]
+    onChange({ connectionType, hosts })
+  }
+
+  function updateHost(index: number, change: Partial<HostPort>) {
+    onChange({ hosts: data.hosts.map((host, row) => row === index ? { ...host, ...change } : host) })
+  }
+
+  return (
+    <div className="connection-stack">
+      <ConnectionIdentityFields {...props} />
+      <div className={data.connectionType === 'replicaset' ? 'connection-grid' : ''}>
+        <FieldWithError field="connectionType" label="Connection Type" required>
+          <select className="input" value={data.connectionType} data-testid="connection-type-select"
+            onChange={event => updateType(event.target.value as ConnectionType)}>
+            <option value="standalone">Standalone</option>
+            <option value="replicaset">Replica Set</option>
+            <option value="sharded">Sharded Cluster</option>
+            <option value="srv">DNS SRV</option>
+          </select>
+        </FieldWithError>
+        {data.connectionType === 'replicaset' && (
+          <FieldWithError field="replicaSetName" label="Replica Set Name" errors={errors} required>
+            <input className="input" value={data.replicaSetName ?? ''} onChange={event => onChange({ replicaSetName: event.target.value })}
+              placeholder="rs0" data-testid="replica-set-name" />
+          </FieldWithError>
+        )}
+      </div>
+      {data.connectionType === 'srv' ? (
+        <FieldWithError field="srvHostname" label="SRV Hostname" errors={errors} required>
+          <input className="input" value={data.srvHostname} onChange={event => onChange({ srvHostname: event.target.value })}
+            placeholder="cluster0.mongodb.net" data-testid="srv-hostname" spellCheck={false} />
+        </FieldWithError>
+      ) : (
+        <div className="space-y-2">
+          {(multiple ? data.hosts : data.hosts.slice(0, 1)).map((host, index) => (
+            <div className="connection-host" key={index}>
+              <FieldWithError field={`hosts[${index}].host`} errors={errors} required
+                label={multiple ? `${data.connectionType === 'replicaset' ? 'Replica Set Host' : 'Mongos Router'} ${index + 1}` : 'Host'}>
+                <input className="input" value={host.host} onChange={event => updateHost(index, { host: event.target.value })}
+                  placeholder="localhost or 192.168.1.1" spellCheck={false} />
+              </FieldWithError>
+              <FieldWithError field={`hosts[${index}].port`} label="Port" errors={errors} required>
+                <input className="input" type="number" value={host.port || ''} min={1} max={65535}
+                  onChange={event => updateHost(index, { port: Number(event.target.value) })} />
+              </FieldWithError>
+              {multiple && data.hosts.length > 1 && (
+                <button className="icon-btn" title="Remove host" aria-label={`Remove host ${index + 1}`}
+                  onClick={() => onChange({ hosts: data.hosts.filter((_, row) => row !== index) })}><X size={15} /></button>
+              )}
+            </div>
+          ))}
+          {multiple && (
+            <button className="btn btn-secondary" onClick={() => onChange({ hosts: [...data.hosts, { host: '', port: 27017 }] })}>
+              <Plus size={15} /> Add Host
+            </button>
+          )}
+        </div>
+      )}
+      <FieldWithError field="defaultDatabase" label="Default Database">
+        <input className="input" value={data.defaultDatabase ?? ''} onChange={event => onChange({ defaultDatabase: event.target.value })}
+          placeholder="Optional" spellCheck={false} />
+      </FieldWithError>
+    </div>
+  )
 }

@@ -7,6 +7,12 @@ a fast native desktop client for the everyday **explore → query → edit → m
 MongoPal uses Wails 3 to run a Go backend and React frontend in a native window.
 See [Contributing](CONTRIBUTING.md) for setup and platform requirements.
 
+[Explore the 68-screen visual review](docs/ui-review/index.html) to compare the original
+and redesigned workspaces, including light and compact layouts and all seven proposals.
+Open `docs/ui-review/index.html` locally or run `make ui-review` to share a single
+HTML file with all images embedded. The [browser test guide](frontend/e2e/README.md)
+explains how to explore MongoPal with sample data.
+
 ## Who it's for
 
 Developers and data-focused engineers who read from and write to MongoDB regularly and

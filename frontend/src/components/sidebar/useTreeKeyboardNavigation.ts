@@ -1,6 +1,13 @@
 import { useState, useMemo, useCallback, RefObject } from 'react'
 import type { VisibleNode, NodeAction } from './types'
 
+// Names can contain quotes or brackets. Never interpret a database or
+// collection name as a CSS selector.
+export function findTreeItem(root: HTMLElement | null, id: string): HTMLElement | undefined {
+  return root ? Array.from(root.querySelectorAll<HTMLElement>('[data-node-id]'))
+    .find(node => node.dataset.nodeId === id) : undefined
+}
+
 interface TreeKeyboardNavigation {
   focusedNodeId: string | null
   setFocusedNodeId: React.Dispatch<React.SetStateAction<string | null>>
@@ -31,7 +38,7 @@ export function useTreeKeyboardNavigation(
     if (index >= 0 && index < visibleNodes.length) {
       const node = visibleNodes[index]
       setFocusedNodeId(node.id)
-      const element = treeRef.current?.querySelector(`[data-node-id="${node.id}"]`) as HTMLElement | null
+      const element = findTreeItem(treeRef.current, node.id)
       element?.focus()
     }
   }, [visibleNodes, treeRef, setFocusedNodeId])

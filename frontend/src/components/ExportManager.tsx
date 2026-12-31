@@ -1,10 +1,18 @@
-import { useState, useRef, useEffect } from 'react'
-import { useExportQueue, ExportEntryUnion, ImportEntry, TransferEntry, CompletedExport, ZipExportEntry } from './contexts/ExportQueueContext'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  ArrowDownUp, Ban, Check, CircleAlert, Clock3, Download, FolderOpen, Pause, Play, TriangleAlert, Upload, X,
+} from 'lucide-react'
+import { useExportQueue, type TransferEntry, type CompletedExport } from './contexts/ExportQueueContext'
+import { useNotification } from './NotificationContext'
+import { Elapsed, ProgressBar } from './transfers/TransferProgress'
+import { TransferConfirm, TransferDialog } from './transfers/TransferDialog'
+import { CancelExportDialog } from './transfers/CancelExportDialog'
+import { ImportSummary } from './transfers/ImportSummary'
+import { fileName, transferError, type ImportReport } from './transfers/transferUtils'
 
-// Go bindings type
 interface GoApp {
   RevealInFinder?: (filePath: string) => Promise<void>
-  CancelExport?: () => void
   CancelImport?: () => void
   PauseExport?: () => void
   ResumeExport?: () => void
@@ -12,471 +20,351 @@ interface GoApp {
   ResumeImport?: () => void
 }
 
-// Access go at call time, not module load time (bindings may not be ready yet)
 const getGo = (): GoApp | undefined =>
   (window as { go?: { main?: { App?: GoApp } } }).go?.main?.App
-
-// Icon component props
-interface IconProps {
-  className?: string
-}
-
-const DownloadIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-  </svg>
-)
-
-const UploadIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-  </svg>
-)
-
-const XIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-  </svg>
-)
-
-const FolderIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" />
-  </svg>
-)
-
-const CheckIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-  </svg>
-)
-
-const TableIcon = ({ className = "w-4 h-4" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-  </svg>
-)
-
-const PauseIcon = ({ className = "w-3.5 h-3.5" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-  </svg>
-)
-
-const PlayIcon = ({ className = "w-3.5 h-3.5" }: IconProps): React.ReactElement => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-  </svg>
-)
-
-function getPhaseLabel(entry: TransferEntry): string {
-  if (entry.paused) return 'Paused'
-  if (entry.direction === 'import') {
-    const imp = entry as ImportEntry
-    switch (imp.phase) {
-      case 'starting': return 'Starting...'
-      case 'importing': return 'Importing'
-      case 'complete': return 'Complete'
-      default: return imp.phase
-    }
-  }
-  const exp = entry as ExportEntryUnion
-  switch (exp.phase) {
-    case 'queued': return 'Queued'
-    case 'starting': return 'Starting...'
-    case 'downloading': return exp.type === 'zip' ? 'Exporting' : 'Downloading'
-    case 'complete': return 'Complete'
-    default: return exp.phase
-  }
-}
-
-function getPhaseColor(entry: TransferEntry): string {
-  if (entry.paused) return 'text-yellow-400'
-  if (entry.direction === 'import') {
-    const imp = entry as ImportEntry
-    switch (imp.phase) {
-      case 'importing': return 'text-info'
-      case 'complete': return 'text-success'
-      default: return 'text-text-muted'
-    }
-  }
-  const exp = entry as ExportEntryUnion
-  switch (exp.phase) {
-    case 'queued': return 'text-text-dim'
-    case 'downloading': return 'text-info'
-    case 'complete': return 'text-success'
-    default: return 'text-text-muted'
-  }
-}
-
-function getTransferProgress(entry: TransferEntry): number {
-  if (entry.direction === 'import') {
-    return (entry as ImportEntry).progress
-  }
-  return (entry as ExportEntryUnion).progress
-}
-
-function isQueued(entry: TransferEntry): boolean {
-  return entry.direction === 'export' && (entry as ExportEntryUnion).phase === 'queued'
-}
 
 function formatTimeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000)
   if (seconds < 60) return 'just now'
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60) return minutes + 'm ago'
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  if (hours < 24) return hours + 'h ago'
+  return Math.floor(hours / 24) + 'd ago'
 }
 
-function getImportOutcomeLabel(outcome: CompletedExport['outcome']): string {
-  switch (outcome) {
-    case 'partial': return 'Partially completed'
-    case 'failed': return 'Failed'
+function phaseLabel(entry: TransferEntry) {
+  if (entry.paused) return 'Paused'
+  switch (entry.phase) {
+    case 'queued': return 'Queued'
+    case 'starting': return 'Starting…'
+    case 'writing': return 'Writing'
+    case 'finalizing': return 'Finalizing'
+    case 'complete': return 'Completed'
+    case 'error': return 'Failed'
     case 'cancelled': return 'Cancelled'
-    default: return 'Completed'
+    case 'importing': return 'Importing'
+    default: return 'Exporting'
   }
 }
 
-function getImportOutcomeColor(outcome: CompletedExport['outcome']): string {
-  switch (outcome) {
-    case 'partial': return 'text-yellow-400'
-    case 'failed': return 'text-error'
-    case 'cancelled': return 'text-text-muted'
-    default: return 'text-success'
-  }
+const outcomes = {
+  success: { icon: Check, color: 'text-primary', label: 'Completed' },
+  partial: { icon: TriangleAlert, color: 'text-warning', label: 'Partially completed' },
+  failed: { icon: CircleAlert, color: 'text-error', label: 'Failed' },
+  cancelled: { icon: Ban, color: 'text-text-muted', label: 'Cancelled' },
 }
 
-export default function ExportManager(): React.ReactElement {
-  const { allTransfers, imports, completedExports, getLeadingExport, cancelExport, cancelAllExports, clearHistory, activeCount, queuedCount } = useExportQueue()
-  const [open, setOpen] = useState<boolean>(false)
-  const popoverRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
+function entryLabel(entry: TransferEntry) {
+  return entry.direction === 'export' && entry.filePath ? fileName(entry.filePath) : entry.label
+}
 
-  // Close on click outside
-  useEffect(() => {
-    if (!open) return
-    const handleClickOutside = (e: MouseEvent): void => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
-          buttonRef.current && !buttonRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [open])
+function ActiveTransfer({
+  entry, onOpen, onCancel, multiple, pausingAll,
+}: {
+  entry: TransferEntry
+  onOpen: () => void
+  onCancel: () => void
+  multiple: boolean
+  pausingAll: boolean
+}) {
+  const exporting = entry.direction === 'export'
+  const queued = entry.phase === 'queued'
+  const Icon = queued ? Clock3 : exporting ? Upload : Download
+  const docs = exporting ? entry.current : entry.processedDocs
+  const showDocs = !exporting || entry.type !== 'bson'
+  const items = 'itemTotal' in entry && entry.itemTotal > 0 && entry.itemIndex > 0
+    ? entry.itemIndex + '/' + entry.itemTotal + ' ' + (entry.itemTotal > 1 ? 'items' : 'item') : ''
+  const namespace = 'collection' in entry ? entry.database + '.' + entry.collection : entry.currentItem || entry.database
+  const label = entryLabel(entry)
+  const cancellation = queued ? 'Remove from queue' : multiple ? 'Cancel all running exports' : 'Cancel ' + entry.direction
+  const pause = (entry.paused ? 'Resume' : 'Pause') + (pausingAll ? ' all supported exports' : '')
+  const percent = entry.progress > 0 || (entry.direction === 'export' && entry.total > 0) || (entry.totalDocs ?? 0) > 0
+    ? entry.progress : undefined
+  const toggle = () => {
+    const go = getGo()
+    if (exporting) return entry.paused ? go?.ResumeExport?.() : go?.PauseExport?.()
+    return entry.paused ? go?.ResumeImport?.() : go?.PauseImport?.()
+  }
+  return (
+    <article className="transfer-card">
+      <div className="transfer-card-head">
+        <Icon size={15} />
+        {entry.modalOpener ? (
+          <button className="transfer-name" title={entry.label} onClick={onOpen}>{label}</button>
+        ) : (
+          <strong className="transfer-name" title={exporting ? entry.filePath || entry.label : entry.label}>{label}</strong>
+        )}
+        <span className="ml-auto" />
+        {queued && <span className="transfer-caption">Queued</span>}
+        {!queued && entry.supportsPause && (
+          <button className="icon-btn" title={pause} aria-label={pause} onClick={toggle}>
+            {entry.paused ? <Play size={15} /> : <Pause size={15} />}
+          </button>
+        )}
+        <button className="icon-btn hover:text-error" title={cancellation} aria-label={cancellation} onClick={onCancel}>
+          <X size={15} />
+        </button>
+      </div>
+      {!queued && (
+        <div className="transfer-card-body">
+          <div className="transfer-inline">
+            <span className={entry.paused ? 'text-warning' : ''}>{phaseLabel(entry)}</span>
+            <span className="transfer-name transfer-caption" title={namespace}>{namespace}</span>
+            {percent != null && <strong className="ml-auto">{percent}%</strong>}
+          </div>
+          <ProgressBar label={entry.label} value={percent} paused={entry.paused} />
+          <div className="transfer-inline transfer-caption">
+            {items && <span>{items}</span>}
+            {showDocs && docs > 0 && <span title={entry.totalDocs ? entry.totalDocs.toLocaleString() + ' total' : undefined}>{docs.toLocaleString()} docs</span>}
+            <span className="ml-auto"><Elapsed start={entry.startedAt} /></span>
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
 
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        setOpen(false)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open])
-
-  const handleShowInFolder = async (filePath: string | undefined): Promise<void> => {
-    if (!filePath) return
+function HistoryEntry({ entry, onOpen }: { entry: CompletedExport, onOpen: () => void }) {
+  const { notify } = useNotification()
+  const { icon: Icon, color, label } = outcomes[entry.outcome || 'success']
+  const exporting = entry.direction === 'export'
+  const name = exporting && entry.filePath ? fileName(entry.filePath) : entry.label
+  const docs = entry.processedDocs ? ' - ' + entry.processedDocs.toLocaleString() + ' docs' : ''
+  const reveal = async () => {
+    if (!entry.filePath) return
     try {
-      await getGo()?.RevealInFinder?.(filePath)
+      await getGo()?.RevealInFinder?.(entry.filePath)
     } catch (err) {
-      console.error('Failed to reveal file:', err)
+      notify.error('Could not show file: ' + transferError(err))
     }
   }
+  return (
+    <article className="transfer-card">
+      <div className="transfer-card-head">
+        <Icon size={16} className={color} />
+        {entry.modalOpener || entry.report ? (
+          <button className="transfer-name" onClick={onOpen} title={entry.label}>{name}</button>
+        ) : (
+          <strong className="transfer-name" title={entry.filePath || entry.label}>{name}</strong>
+        )}
+      </div>
+      <div className="transfer-card-body">
+        <span className="transfer-caption">{label} {entry.direction}{docs} - {formatTimeAgo(entry.completedAt)}</span>
+        {exporting && (
+          <span className="transfer-caption select-text">
+            {entry.type === 'zip' || entry.type === 'bson' ? entry.label : entry.database + '.' + entry.collection}
+          </span>
+        )}
+        {entry.error && <p className="text-error select-text">{entry.error}</p>}
+        {entry.warnings?.map((warning, i) => <p key={i} className="text-warning select-text">{warning}</p>)}
+        {exporting && entry.filePath && (entry.outcome === 'success' || entry.outcome === 'partial' || !entry.outcome) && (
+          <button className="btn btn-ghost justify-self-start" onClick={reveal} title="Show in folder">
+            <FolderOpen size={15} />Show in folder
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
 
-  const handleCancel = (entry: TransferEntry): void => {
-    if (entry.direction === 'import') {
-      getGo()?.CancelImport?.()
-    } else {
-      cancelExport(entry.id)
-    }
+interface ExportManagerProps {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}
+
+export default function ExportManager({ open: controlled, onOpenChange }: ExportManagerProps): React.ReactElement {
+  const { allTransfers, exports, imports, completedExports, getLeadingExport, cancelExport, cancelAllExports, clearHistory, activeCount, queuedCount } = useExportQueue()
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = controlled ?? localOpen
+  const setOpen = onOpenChange ?? setLocalOpen
+  const [cancel, setCancel] = useState<TransferEntry | 'all'>()
+  const [report, setReport] = useState<ImportReport>()
+  const manager = useRef<HTMLElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const leading = getLeadingExport() || imports[0] || exports[0]
+  const active = exports.filter(entry => entry.phase !== 'queued')
+  const pausable = active.filter(entry => entry.supportsPause)
+  const hasWork = !!(allTransfers.length || completedExports.length)
+  const close = () => {
+    setOpen(false)
+    returnFocus.current?.focus()
   }
 
-  const handlePauseResume = (entry: TransferEntry): void => {
-    if (entry.paused) {
-      if (entry.direction === 'import') {
-        getGo()?.ResumeImport?.()
-      } else {
-        getGo()?.ResumeExport?.()
-      }
-    } else {
-      if (entry.direction === 'import') {
-        getGo()?.PauseImport?.()
-      } else {
-        getGo()?.PauseExport?.()
-      }
-    }
-  }
+  useEffect(() => {
+    if (!open) return
+    returnFocus.current = document.activeElement as HTMLElement
+    closeButton.current?.focus()
+  }, [open])
 
-  const handleRowClick = (entry: TransferEntry): void => {
-    if (entry.modalOpener) {
-      entry.modalOpener()
+  useEffect(() => {
+    if (!open || cancel) return
+    const outside = (event: MouseEvent) => {
+      if (manager.current?.contains(event.target as Node)) return
+      if ((event.target as Element).closest?.('[aria-controls="transfer-manager"]')) return
       setOpen(false)
     }
-  }
-
-  const handleCompletedRowClick = (entry: CompletedExport): void => {
-    if (entry.modalOpener) {
-      entry.modalOpener()
-      setOpen(false)
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        returnFocus.current?.focus()
+      }
     }
+    window.addEventListener('keydown', escape)
+    document.addEventListener('mousedown', outside)
+    return () => {
+      window.removeEventListener('keydown', escape)
+      document.removeEventListener('mousedown', outside)
+    }
+  }, [open, setOpen, cancel])
+
+  useEffect(() => {
+    if (!report) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setReport(undefined)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [report])
+
+  const reopen = (entry: TransferEntry | CompletedExport) => {
+    close()
+    if ('report' in entry && entry.report && (!entry.modalOpener || !entry.report.canReopen?.())) setReport(entry.report)
+    else entry.modalOpener?.()
   }
 
-  const leading = getLeadingExport()
-  const hasImports = imports.length > 0
-  const totalActive = allTransfers.length
-  const hasActivity = totalActive > 0 || completedExports.length > 0
+  const cancelEntry = (entry: TransferEntry) => {
+    if (entry.phase === 'queued') cancelExport(entry.id)
+    else setCancel(entry)
+  }
+  const cancelLive = cancel && cancel !== 'all' && allTransfers.some(entry => entry.id === cancel.id)
 
-  // Pick label for status bar: prefer leading export, fall back to first import
-  const statusLabel = leading?.label || (hasImports ? imports[0].label : null)
-  const statusProgress = leading?.progress || (hasImports ? imports[0].progress : 0)
+  useEffect(() => {
+    if (cancel && (cancel === 'all' ? !exports.length : !cancelLive)) setCancel(undefined)
+  }, [cancel, cancelLive, exports.length])
 
   return (
-    <div className="relative">
-      {/* Status bar button - always visible */}
+    <>
       <button
-        ref={buttonRef}
-        className={`flex items-center gap-1.5 px-2 py-0.5 rounded transition-colors ${
-          totalActive > 0 ? 'bg-surface-hover/50 hover:bg-surface-hover' : 'hover:bg-surface-hover/50'
-        }`}
-        onClick={() => setOpen(!open)}
+        className="transfer-indicator"
         title="Transfer manager"
+        aria-expanded={open}
+        aria-controls="transfer-manager"
+        onClick={() => setOpen(!open)}
       >
-        {hasImports ? (
-          <UploadIcon className={`w-3 h-3 ${totalActive > 0 ? 'text-primary' : 'text-text-muted'}`} />
-        ) : (
-          <DownloadIcon className={`w-3 h-3 ${totalActive > 0 ? 'text-primary' : 'text-text-muted'}`} />
-        )}
-        {totalActive > 0 && (
+        <span className="sr-only">Transfer manager</span>
+        <ArrowDownUp size={14} className={leading ? 'text-primary' : ''} />
+        {leading && (
           <>
-            <span className="text-text-secondary max-w-[120px] truncate">
-              {statusLabel || 'Queued...'}
-            </span>
-            {statusProgress > 0 && (
-              <span className="text-primary font-medium">
-                {statusProgress}%
-              </span>
-            )}
-            {totalActive > 1 && (
-              <span className="text-text-dim">
-                +{totalActive - 1}
-              </span>
-            )}
+            <span className="transfer-name">{entryLabel(leading)}</span>
+            {leading.paused ? <span className="text-warning">Paused</span>
+              : leading.progress > 0 ? <span className="text-primary">{leading.progress}%</span>
+              : <span>{phaseLabel(leading)}</span>}
+            {allTransfers.length > 1 && <span>+{allTransfers.length - 1}</span>}
           </>
         )}
       </button>
-
-      {/* Popover */}
-      {open && (
-        <div
-          ref={popoverRef}
-          className="absolute bottom-full right-0 mb-2 w-80 bg-surface-secondary border border-border rounded-lg shadow-xl z-50"
-        >
-          {/* Header */}
-          <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-            <span className="text-sm font-medium text-text-light">Transfers</span>
-            {totalActive > 0 && (
-              <span className="text-xs text-text-dim">
-                {activeCount} active{queuedCount > 0 ? `, ${queuedCount} queued` : ''}
-              </span>
+      {open && createPortal(
+        <aside className="transfer-manager" id="transfer-manager" aria-label="Transfer manager" ref={manager}>
+          <header className="dialog-header">
+            <span className="dialog-mark"><ArrowDownUp size={16} /></span>
+            <h2 className="dialog-title">Transfer manager</h2>
+            <button ref={closeButton} className="icon-btn ml-auto" aria-label="Close transfer manager" onClick={close}>
+              <X size={16} />
+            </button>
+          </header>
+          <div className="transfer-manager-list">
+            {!!allTransfers.length && (
+              <>
+                <div className="transfer-inline">
+                  <strong>In progress</strong>
+                  <span className="transfer-caption ml-auto">
+                    {activeCount} active{queuedCount > 0 ? ', ' + queuedCount + ' queued' : ''}
+                  </span>
+                </div>
+                {active.length > 1 && <p className="transfer-caption">Pause and Cancel apply to all running exports that support them.</p>}
+                {allTransfers.map(entry => (
+                  <ActiveTransfer
+                    key={entry.id}
+                    entry={entry}
+                    multiple={entry.direction === 'export' && active.length > 1}
+                    pausingAll={entry.direction === 'export' && pausable.length > 1}
+                    onOpen={() => reopen(entry)}
+                    onCancel={() => cancelEntry(entry)}
+                  />
+                ))}
+              </>
             )}
-          </div>
-
-          {/* Transfer list */}
-          <div className="max-h-64 overflow-y-auto">
-            {/* Active transfers */}
-            {allTransfers.map((entry: TransferEntry) => {
-              const isExport = entry.direction === 'export'
-              const expEntry = isExport ? (entry as ExportEntryUnion) : null
-              const impEntry = !isExport ? (entry as ImportEntry) : null
-              const zipExp = expEntry?.type === 'zip' ? (expEntry as ZipExportEntry) : null
-              const progress = getTransferProgress(entry)
-              const queued = isQueued(entry)
-              const hasOpener = !!entry.modalOpener
-
-              return (
-                <div
-                  key={entry.id}
-                  className={`px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-surface/30 ${hasOpener ? 'cursor-pointer' : ''}`}
-                  onClick={hasOpener ? () => handleRowClick(entry) : undefined}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-text-dim">
-                          {isExport ? <TableIcon className="w-3 h-3" /> : <UploadIcon className="w-3 h-3" />}
-                        </span>
-                        <span className="text-sm text-text-light truncate" title={entry.label}>
-                          {entry.label}
-                        </span>
-                      </div>
-                      <div className="text-xs text-text-dim truncate mt-0.5">
-                        {isExport && expEntry ? (
-                          expEntry.type === 'zip' ? (
-                            zipExp?.currentItem ? `${expEntry.database} / ${zipExp.currentItem}` : expEntry.database
-                          ) : (
-                            `${expEntry.database}.${'collection' in expEntry ? expEntry.collection : ''}`
-                          )
-                        ) : impEntry ? (
-                          impEntry.currentItem ? `${impEntry.database} / ${impEntry.currentItem}` : impEntry.database
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 ml-2" onClick={(e) => e.stopPropagation()}>
-                      <span className={`text-xs ${getPhaseColor(entry)}`}>
-                        {getPhaseLabel(entry)}
-                      </span>
-                      {/* Pause/Resume button — hidden for BSON exports (external CLI, can't pause) */}
-                      {!queued && (entry.direction === 'import' || (expEntry && expEntry.supportsPause)) && (
-                        <button
-                          className="p-1 rounded hover:bg-surface-hover text-text-muted hover:text-text-light transition-colors"
-                          onClick={() => handlePauseResume(entry)}
-                          title={entry.paused ? 'Resume' : 'Pause'}
-                        >
-                          {entry.paused ? <PlayIcon className="w-3.5 h-3.5" /> : <PauseIcon className="w-3.5 h-3.5" />}
-                        </button>
-                      )}
-                      {/* Cancel button */}
-                      <button
-                        className="p-1 rounded hover:bg-surface-hover text-text-muted hover:text-error transition-colors"
-                        onClick={() => handleCancel(entry)}
-                        title={queued ? 'Remove from queue' : `Cancel ${isExport ? 'export' : 'import'}`}
-                      >
-                        <XIcon className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Progress bar */}
-                  {!queued && (
-                    <div className="mt-1.5">
-                      <div className="h-1.5 bg-surface-hover rounded-full overflow-hidden">
-                        {entry.paused ? (
-                          <div
-                            className="h-full bg-yellow-500/70"
-                            style={{ width: `${progress}%` }}
-                          />
-                        ) : progress > 0 ? (
-                          <div
-                            className="h-full bg-primary transition-all duration-300"
-                            style={{ width: `${progress}%` }}
-                          />
-                        ) : (
-                          <div className="h-full w-full relative">
-                            <div className="absolute inset-0 bg-primary/30" />
-                            <div className="absolute inset-0 w-1/3 bg-gradient-to-r from-transparent via-accent to-transparent progress-indeterminate" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex justify-between mt-0.5">
-                        <span className="text-xs text-text-dim">
-                          {isExport && expEntry ? (
-                            expEntry.type === 'zip' && zipExp && zipExp.itemTotal > 0 ? (
-                              `${zipExp.itemIndex || 0}/${zipExp.itemTotal} ${zipExp.itemTotal === 1 ? 'item' : 'items'}${expEntry.current > 0 ? ` - ${expEntry.current.toLocaleString()} docs` : ''}`
-                            ) : (
-                              expEntry.current > 0 ? `${expEntry.current.toLocaleString()} docs` : ''
-                            )
-                          ) : impEntry ? (
-                            impEntry.itemTotal > 0 ? (
-                              `${impEntry.itemIndex || 0}/${impEntry.itemTotal} ${impEntry.itemTotal === 1 ? 'item' : 'items'}${impEntry.processedDocs > 0 ? ` - ${impEntry.processedDocs.toLocaleString()} docs` : ''}`
-                            ) : (
-                              impEntry.processedDocs > 0 ? `${impEntry.processedDocs.toLocaleString()} docs` : ''
-                            )
-                          ) : null}
-                        </span>
-                        {progress > 0 && (
-                          <span className={`text-xs font-medium ${entry.paused ? 'text-yellow-400' : 'text-primary'}`}>
-                            {progress}%
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Queued indicator */}
-                  {queued && (
-                    <div className="mt-1 text-xs text-text-dim italic">
-                      Waiting in queue...
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-
-            {/* Completed transfers */}
-            {completedExports.map((exp: CompletedExport) => (
-              <div
-                key={exp.id}
-                className={`px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-surface/30 ${exp.modalOpener ? 'cursor-pointer' : ''}`}
-                onClick={exp.modalOpener ? () => handleCompletedRowClick(exp) : undefined}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className={exp.direction === 'import' ? getImportOutcomeColor(exp.outcome) : 'text-success'}><CheckIcon className="w-3 h-3" /></span>
-                      <span className="text-sm text-text-light truncate" title={exp.filePath || exp.label}>
-                        {exp.direction === 'import' ? exp.label : (exp.filePath?.split('/').pop() || exp.label)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-text-dim truncate mt-0.5">
-                      {exp.direction === 'import'
-                        ? `${getImportOutcomeLabel(exp.outcome)} import${exp.processedDocs ? ` - ${exp.processedDocs.toLocaleString()} docs` : ''} - ${formatTimeAgo(exp.completedAt)}`
-                        : `Export - ${exp.database}.${exp.collection} - ${formatTimeAgo(exp.completedAt)}`}
-                    </div>
-                  </div>
-                  {exp.direction === 'export' && exp.filePath && (
-                    <button
-                      className="p-1 rounded hover:bg-surface-hover text-text-muted hover:text-text-light transition-colors ml-2"
-                      onClick={() => handleShowInFolder(exp.filePath)}
-                      title="Show in folder"
-                    >
-                      <FolderIcon className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-
-            {/* Empty state */}
-            {!hasActivity && (
-              <div className="px-3 py-6 text-center text-text-dim text-sm">
-                <DownloadIcon className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                <p>No transfers yet</p>
-                <p className="text-xs mt-1">Exports and imports will appear here</p>
+            {!!completedExports.length && (
+              <>
+                <strong>History</strong>
+                {completedExports.map(entry => <HistoryEntry key={entry.id} entry={entry} onOpen={() => reopen(entry)} />)}
+              </>
+            )}
+            {!hasWork && (
+              <div className="flex flex-col items-center py-8 gap-2">
+                <span className="dialog-mark"><ArrowDownUp size={16} /></span>
+                <strong>No transfers yet</strong>
+                <p className="transfer-caption">Exports and imports will appear here.</p>
               </div>
             )}
           </div>
-
-          {/* Footer */}
-          {(allTransfers.length > 1 || completedExports.length > 0) && (
-            <div className="px-3 py-2 border-t border-border flex justify-between">
-              {allTransfers.length > 1 && (
-                <button
-                  className="text-xs text-error hover:text-red-300 transition-colors"
-                  onClick={() => {
-                    cancelAllExports()
-                  }}
-                >
-                  Cancel all
-                </button>
+          {(exports.length > 1 || !!completedExports.length) && (
+            <footer className="dialog-footer">
+              {exports.length > 1 && (
+                <button className="btn btn-ghost transfer-cancel mr-auto" onClick={() => setCancel('all')}>Cancel all exports</button>
               )}
-              {completedExports.length > 0 && (
-                <button
-                  className="text-xs text-text-muted hover:text-text-secondary transition-colors ml-auto"
-                  onClick={clearHistory}
-                >
-                  Clear history
-                </button>
-              )}
-            </div>
+              {!!completedExports.length && <button className="btn btn-ghost" onClick={clearHistory}>Clear history</button>}
+            </footer>
           )}
-        </div>
+        </aside>,
+        document.body
       )}
-    </div>
+      {cancel && cancel !== 'all' && cancel.direction === 'export' && (
+        <CancelExportDialog
+          open={!!cancelLive}
+          count={active.length}
+          destination={cancel.filePath || cancel.label}
+          onConfirm={() => { cancelExport(cancel.id); setCancel(undefined) }}
+          onCancel={() => setCancel(undefined)}
+        />
+      )}
+      {cancel === 'all' && (
+        <TransferConfirm
+          open
+          title="Cancel all exports?"
+          message={'Stop all ' + active.length + ' running exports and remove ' + queuedCount + ' queued jobs? Imports will continue.'}
+          confirmLabel="Cancel all exports"
+          cancelLabel="Keep exports"
+          danger
+          onConfirm={() => { cancelAllExports(); setCancel(undefined) }}
+          onCancel={() => setCancel(undefined)}
+        />
+      )}
+      {cancel && cancel !== 'all' && cancel.direction === 'import' && (
+        <TransferConfirm
+          open={!!cancelLive}
+          title="Cancel import?"
+          message={'Stop ' + cancel.label + '? Any changes already made remain in the database.'}
+          confirmLabel="Cancel import"
+          cancelLabel="Continue import"
+          danger
+          onConfirm={() => { getGo()?.CancelImport?.(); setCancel(undefined) }}
+          onCancel={() => setCancel(undefined)}
+        />
+      )}
+      {report && (
+        <TransferDialog
+          title="Import results"
+          icon={Download}
+          onClose={() => setReport(undefined)}
+          footer={<button className="btn btn-primary" onClick={() => setReport(undefined)}>Done</button>}
+        >
+          <strong>{report.connection}</strong>
+          <ImportSummary report={report} detail />
+        </TransferDialog>
+      )}
+    </>
   )
 }

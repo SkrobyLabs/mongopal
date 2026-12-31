@@ -3,6 +3,10 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import TabBar from './TabBar'
 import { useTab, Tab, TabContextValue } from './contexts/TabContext'
 
+vi.mock('./contexts/ConnectionContext', () => ({
+  useConnection: () => ({ getConnectionById: (id: string) => ({ readOnly: id === 'readonly' }) }),
+}))
+
 // Mock the TabContext to control tab state
 vi.mock('./contexts/TabContext', async () => {
   const actual = await vi.importActual('./contexts/TabContext')
@@ -86,6 +90,15 @@ describe('TabBar', () => {
     ...overrides,
   })
 
+  it('does not offer editing for a read-only connection', () => {
+    mockedUseTab.mockReturnValue({
+      ...defaultMockContext,
+      tabs: [createTab({ id: 'view', type: 'document', viewOnly: true, connectionId: 'readonly' })],
+    })
+    render(<TabBar />)
+    expect(screen.queryByTitle('Make editable')).not.toBeInTheDocument()
+  })
+
   describe('empty state', () => {
     it('displays "No open tabs" when no tabs exist', () => {
       render(<TabBar />)
@@ -114,7 +127,7 @@ describe('TabBar', () => {
       expect(screen.getByText('users · first · conn-one')).toBeInTheDocument()
       expect(screen.getByText('users · second · conn-two')).toBeInTheDocument()
       expect(screen.getByText('Pinned users')).toBeInTheDocument()
-      expect(screen.getByText('Pinned users').closest('[role="tab"]')).toHaveAttribute('title', 'conn-three / third / users')
+      expect(screen.getByRole('button', { name: 'Pinned users' })).toHaveAttribute('title', 'conn-three / third / users')
     })
 
     it('renders collection tabs with correct label', () => {
@@ -245,7 +258,7 @@ describe('TabBar', () => {
 
       render(<TabBar />)
       const tab = screen.getByText('users').closest('.tab')
-      const closeBtn = tab?.querySelector('button')
+      const closeBtn = tab?.querySelector('button[title="Close tab"]')
       if (closeBtn) fireEvent.click(closeBtn)
       expect(mockCloseTab).toHaveBeenCalledWith('tab-1')
     })
@@ -260,7 +273,7 @@ describe('TabBar', () => {
       render(<TabBar />)
       const tab = screen.getByText('users').closest('.tab')
       // Pinned tabs shouldn't have close button (only pin icon)
-      expect(tab?.querySelector('button')).not.toBeInTheDocument()
+      expect(tab?.querySelector('button[title="Close tab"]')).not.toBeInTheDocument()
     })
   })
 

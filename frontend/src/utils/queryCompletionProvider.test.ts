@@ -211,8 +211,7 @@ describe('detectCompletionContext', () => {
     })
 
     it('handles offset beyond text length', () => {
-      const ctx = detectCompletionContext('{ }', 100)
-      expect(ctx.type).not.toThrow
+      expect(detectCompletionContext('{ }', 100)).toEqual(detectCompletionContext('{ }', 3))
     })
   })
 })

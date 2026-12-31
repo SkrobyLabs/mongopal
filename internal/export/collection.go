@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -74,21 +73,17 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 
 	// Create cancellable context with unique export ID
 	exportID := fmt.Sprintf("coll-%s-%s-%d", connID, dbName, time.Now().UnixNano())
-	exportCtx, exportCancel := context.WithCancel(context.Background())
-	s.state.SetExportCancel(exportID, exportCancel)
-	s.state.ResetExportPause() // Reset pause state at start
-	defer s.state.ClearExportCancel(exportID)
-	defer s.state.ResetExportPause()
+	exportCtx := s.state.StartExport(exportID)
+	defer s.state.FinishExport(exportID)
 
 	// Create zip file
-	zipFile, err := os.Create(filePath)
+	zipFile, err := stageExport(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
-	defer zipFile.Close()
+	defer zipFile.discard()
 
 	zipWriter := zip.NewWriter(zipFile)
-	defer zipWriter.Close()
 
 	manifest := types.ExportManifest{
 		Version:    "1.0",
@@ -124,9 +119,7 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 		select {
 		case <-exportCtx.Done():
 			s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
-			zipWriter.Close()
-			zipFile.Close()
-			os.Remove(filePath)
+
 			return fmt.Errorf("export cancelled")
 		default:
 		}
@@ -215,6 +208,9 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 		}
 		docCursor.Close(ctx)
 		cancel()
+		if err := docCursor.Err(); err != nil && !cancelled {
+			return fmt.Errorf("read documents: %w", err)
+		}
 
 		// Update cumulative processed count
 		processedDocs += docCount
@@ -235,41 +231,19 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 
 		if cancelled {
 			s.state.EmitEvent("export:cancelled", map[string]interface{}{"exportId": exportID})
-			zipWriter.Close()
-			zipFile.Close()
-			os.Remove(filePath)
+
 			return fmt.Errorf("export cancelled")
 		}
 
-		// Export indexes
-		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
-		indexCursor, err := coll.Indexes().List(ctx)
-		if err == nil {
-			var indexes []bson.M
-			indexCursor.All(ctx, &indexes)
-
-			// Filter out _id index
-			var exportIndexes []bson.M
-			for _, idx := range indexes {
-				if name, ok := idx["name"].(string); ok && name != "_id_" {
-					exportIndexes = append(exportIndexes, idx)
-				}
-			}
-
-			if len(exportIndexes) > 0 {
-				indexPath := fmt.Sprintf("%s/%s/indexes.json", dbName, collName)
-				indexWriter, err := zipWriter.Create(indexPath)
-				if err == nil {
-					indexBytes, _ := json.MarshalIndent(exportIndexes, "", "  ")
-					indexWriter.Write(indexBytes)
-				}
-			}
+		indexCount, err := s.writeIndexes(exportCtx, zipWriter, coll)
+		if err != nil {
+			return fmt.Errorf("export indexes: %w", err)
 		}
-		cancel()
 
 		manifest.Databases[0].Collections = append(manifest.Databases[0].Collections, types.ExportManifestCollection{
-			Name:     collName,
-			DocCount: docCount,
+			Name:       collName,
+			DocCount:   docCount,
+			IndexCount: indexCount,
 		})
 	}
 
@@ -278,6 +252,14 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 	if err == nil {
 		manifestBytes, _ := json.MarshalIndent(manifest, "", "  ")
 		manifestWriter.Write(manifestBytes)
+	}
+
+	if err := zipWriter.Close(); err != nil {
+		return fmt.Errorf("finish ZIP: %w", err)
+	}
+
+	if err := s.publish(exportCtx, exportID, zipFile); err != nil {
+		return err
 	}
 
 	// Emit 100% progress before complete

@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef, ReactNode } from 'react'
+import React, { useState, useEffect, useRef, useCallback, ReactNode } from 'react'
 import CSVExportDialog from '../CSVExportDialog'
 import JSONExportDialog from '../JSONExportDialog'
 import { TreeNode } from './TreeNode'
-import { ServerIcon, DatabaseIcon, CollectionIcon, LockIcon } from './icons'
-import { HighlightedText } from './icons'
+import { Server, Database, LockKeyhole, ChartColumn, CopyPlus, Download, Eraser, FolderTree, Info, Layers, Link2, LoaderCircle, Pencil, Plug, RefreshCw, Star, StarOff, Trash2, Unplug, Upload, Waypoints } from 'lucide-react'
+import { HighlightedText } from './HighlightedText'
 import { useSidebarContext } from './SidebarContext'
 import type {
   ConnectionNodeProps,
@@ -99,7 +99,7 @@ export function ConnectionNode({
     setExpandedDatabases?.(prev => ({ ...prev, [key]: newValue }))
   }
 
-  const [_loading, setLoading] = useState(false)
+  const failedCollections = useRef(new Set<string>())
   const collectionRequests = useRef(new Set<string>())
   const [loadingCollections, setLoadingCollections] = useState<Set<string>>(new Set())
 
@@ -117,69 +117,54 @@ export function ConnectionNode({
     setDbExpanded(dbName, false)
   }
 
+  // Sidebar owns the database list and loads it once on connection.
   useEffect(() => {
-    if (expanded && isConnected && databases.length === 0) {
-      loadDatabases()
-    }
-  }, [expanded, isConnected])
+    if (isConnected) return
+    failedCollections.current.clear()
+    setExpandedConnections?.(prev => prev[connection.id] ? { ...prev, [connection.id]: false } : prev)
+  }, [connection.id, isConnected, setExpandedConnections])
 
-  useEffect(() => {
-    if (!isConnected && expanded) {
-      setExpanded(false)
-    }
-  }, [isConnected])
-
-  const loadDatabases = async (): Promise<void> => {
-    if (!goBindings?.ListDatabases) return
-    setLoading(true)
-    try {
-      await goBindings.ListDatabases(connection.id)
-    } catch (err) {
-      console.error('Failed to load databases:', err)
-      onError?.(`Failed to load databases: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const loadCollections = async (dbName: string, forceRefresh = false): Promise<void> => {
+  const loadCollections = useCallback(async (dbName: string, forceRefresh = false): Promise<void> => {
     if (!goBindings?.ListCollections) return
     if (!forceRefresh && collectionsMap[`${connection.id}:${dbName}`]) return
     if (collectionRequests.current.has(dbName)) return
+    failedCollections.current.delete(dbName)
     collectionRequests.current.add(dbName)
     setLoadingCollections(new Set(collectionRequests.current))
     try {
       const collections = await goBindings.ListCollections(connection.id, dbName)
       onCollectionsLoaded?.(connection.id, dbName, collections)
     } catch (err) {
+      failedCollections.current.add(dbName)
       console.error('Failed to load collections:', err)
       onError?.(`Failed to load collections: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       collectionRequests.current.delete(dbName)
       setLoadingCollections(new Set(collectionRequests.current))
     }
-  }
+  }, [collectionsMap, connection.id, onCollectionsLoaded, onError])
 
   const toggleDatabase = (dbName: string): void => {
     const wasExpanded = getDbExpanded(dbName)
     setDbExpanded(dbName, !wasExpanded)
     if (!wasExpanded) {
-      if (!searchQuery) loadCollections(dbName)
       goBindings?.UpdateDatabaseAccessed?.(connection.id, dbName).catch(() => {})
       onDatabaseAccessed?.(connection.id, dbName)
     }
   }
 
   useEffect(() => {
-    if (!isConnected) return
-    databases.forEach(db => {
-      const isExpanded = getDbExpanded(db.name)
-      const hasCollections = collectionsMap[`${connection.id}:${db.name}`]
-      if (!searchQuery && isExpanded && !hasCollections) {
-        loadCollections(db.name)
+    if (!isConnected || searchQuery) return
+    databases.forEach(({ name }) => {
+      const key = `${connection.id}:${name}`
+      // Only retry a failed request on a new expansion or an explicit refresh.
+      if (!expandedDatabases?.[key]) {
+        failedCollections.current.delete(name)
+      } else if (!collectionsMap[key] && !failedCollections.current.has(name)) {
+        void loadCollections(name)
       }
     })
-  }, [expandedDatabases, isConnected, databases, collectionsMap])
+  }, [connection.id, expandedDatabases, isConnected, databases, collectionsMap, searchQuery, loadCollections])
 
   const connectionSelectionItem = (): SidebarSelectionItem => ({
     id: `conn:${connection.id}`,
@@ -228,19 +213,19 @@ export function ConnectionNode({
     const disconnectedItems = items.filter(item => !activeConnections.includes(item.connectionId))
 
     const menuItems: ContextMenuItem[] = [
-      { label: 'Refresh Connections', onClick: () => onRefreshConnections(items) },
+      { icon: RefreshCw, label: 'Refresh Connections', onClick: () => onRefreshConnections(items) },
     ]
 
     if (disconnectedItems.length > 0) {
-      menuItems.push({ label: 'Connect Connections', onClick: () => onConnectConnections(disconnectedItems) })
+      menuItems.push({ icon: Plug, label: 'Connect Connections', onClick: () => onConnectConnections(disconnectedItems) })
     }
     if (connectedItems.length > 0) {
-      menuItems.push({ label: 'Disconnect Connections', onClick: () => onDisconnectConnections(connectedItems) })
+      menuItems.push({ icon: Unplug, label: 'Disconnect Connections', onClick: () => onDisconnectConnections(connectedItems) })
     }
 
     menuItems.push(
       { type: 'separator' },
-      { label: 'Delete Connections...', onClick: () => onDeleteConnections(items), danger: true },
+      { icon: Trash2, label: 'Delete Connections...', onClick: () => onDeleteConnections(items), danger: true },
     )
 
     return menuItems
@@ -248,13 +233,13 @@ export function ConnectionNode({
 
   const buildMultiDatabaseMenu = (items: SidebarSelectionItem[]): ContextMenuItem[] => {
     const menuItems: ContextMenuItem[] = [
-      { label: 'Refresh Collections', onClick: () => refreshSelectedDatabases(items) },
+      { icon: RefreshCw, label: 'Refresh Collections', onClick: () => refreshSelectedDatabases(items) },
     ]
 
     if (!hasReadOnlySelection(items)) {
       menuItems.push(
         { type: 'separator' },
-        { label: 'Drop Databases...', onClick: () => onDropDatabases(items), danger: true },
+        { icon: Trash2, label: 'Drop Databases...', onClick: () => onDropDatabases(items), danger: true },
       )
     }
 
@@ -263,7 +248,7 @@ export function ConnectionNode({
 
   const buildMultiCollectionMenu = (items: SidebarSelectionItem[]): ContextMenuItem[] => {
     const menuItems: ContextMenuItem[] = [
-      { label: 'Open Collections', onClick: () => {
+      { icon: Layers, label: 'Open Collections', onClick: () => {
         items.forEach(item => {
           if (item.databaseName && item.collectionName) {
             onOpenCollection(item.connectionId, item.databaseName, item.collectionName)
@@ -275,8 +260,8 @@ export function ConnectionNode({
     if (!hasReadOnlySelection(items)) {
       menuItems.push(
         { type: 'separator' },
-        { label: 'Clear Collections...', onClick: () => onClearCollections(items), danger: true },
-        { label: 'Drop Collections...', onClick: () => onDropCollections(items), danger: true },
+        { icon: Eraser, label: 'Clear Collections...', onClick: () => onClearCollections(items), danger: true },
+        { icon: Trash2, label: 'Drop Collections...', onClick: () => onDropCollections(items), danger: true },
       )
     }
 
@@ -295,36 +280,36 @@ export function ConnectionNode({
 
     const items: ContextMenuItem[] = isConnected
       ? [
-          { label: 'Refresh', onClick: onRefresh },
-          { label: 'Server Info...', onClick: onShowServerInfo },
+          { icon: RefreshCw, label: 'Refresh', onClick: onRefresh },
+          { icon: Info, label: 'Server Info...', onClick: onShowServerInfo },
           { type: 'separator' },
-          { label: 'Export Databases...', onClick: () => onExportDatabases?.(connection.id, connection.name) },
-          { label: 'Import...', onClick: () => onImportDatabases?.(connection.id, connection.name) },
+          { icon: Download, label: 'Export Databases...', onClick: () => onExportDatabases?.(connection.id, connection.name) },
+          ...(connection.readOnly ? [] : [{ icon: Upload, label: 'Import...', onClick: () => onImportDatabases?.(connection.id, connection.name) }]),
           { type: 'separator' },
-          { label: 'Copy Connection URI', onClick: onCopyURI },
-          { label: 'Edit Connection...', onClick: onEdit },
-          { label: 'Duplicate Connection', onClick: onDuplicate },
+          { icon: Link2, label: 'Copy Connection URI', onClick: onCopyURI },
+          { icon: Pencil, label: 'Edit Connection...', onClick: onEdit },
+          { icon: CopyPlus, label: 'Duplicate Connection', onClick: onDuplicate },
           { type: 'separator' },
-          { label: 'Disconnect', onClick: () => onDisconnect(connection.id) },
-          ...(hasOtherConnections ? [{ label: 'Disconnect Others', onClick: () => onDisconnectOthers(connection.id) }] : []),
+          { icon: Unplug, label: 'Disconnect', onClick: () => onDisconnect(connection.id) },
+          ...(hasOtherConnections ? [{ icon: Unplug, label: 'Disconnect Others', onClick: () => onDisconnectOthers(connection.id) }] : []),
           { type: 'separator' },
-          { label: 'Delete Connection', onClick: onDelete, danger: true },
+          { icon: Trash2, label: 'Delete Connection', onClick: onDelete, danger: true },
         ]
       : isConnecting
       ? [
-          { label: 'Connecting...', disabled: true },
+          { icon: LoaderCircle, label: 'Connecting...', disabled: true },
           { type: 'separator' },
-          { label: 'Copy Connection URI', onClick: onCopyURI },
-          { label: 'Edit Connection...', onClick: onEdit, disabled: true },
+          { icon: Link2, label: 'Copy Connection URI', onClick: onCopyURI },
+          { icon: Pencil, label: 'Edit Connection...', onClick: onEdit, disabled: true },
         ]
       : [
-          { label: 'Connect', onClick: () => onConnect(connection.id) },
+          { icon: Plug, label: 'Connect', onClick: () => onConnect(connection.id) },
           { type: 'separator' },
-          { label: 'Copy Connection URI', onClick: onCopyURI },
-          { label: 'Edit Connection...', onClick: onEdit },
-          { label: 'Duplicate Connection', onClick: onDuplicate },
+          { icon: Link2, label: 'Copy Connection URI', onClick: onCopyURI },
+          { icon: Pencil, label: 'Edit Connection...', onClick: onEdit },
+          { icon: CopyPlus, label: 'Duplicate Connection', onClick: onDuplicate },
           { type: 'separator' },
-          { label: 'Delete Connection', onClick: onDelete, danger: true },
+          { icon: Trash2, label: 'Delete Connection', onClick: onDelete, danger: true },
         ]
     onShowContextMenu(e.clientX, e.clientY, items)
   }
@@ -342,21 +327,21 @@ export function ConnectionNode({
     const dbFavoriteKey = `db:${connection.id}:${dbName}`
     const isDbFavorite = databaseFavorites?.includes(dbFavoriteKey)
     const items: ContextMenuItem[] = [
-      { label: 'Refresh Collections', onClick: () => {
+      { icon: RefreshCw, label: 'Refresh Collections', onClick: () => {
         loadCollections(dbName, true)
       }},
       { type: 'separator' },
       isDbFavorite
-        ? { label: 'Remove from Favorites', onClick: () => onToggleDatabaseFavorite?.(connection.id, dbName) }
-        : { label: 'Add to Favorites', onClick: () => onToggleDatabaseFavorite?.(connection.id, dbName) },
+        ? { icon: StarOff, label: 'Remove from Favorites', onClick: () => onToggleDatabaseFavorite?.(connection.id, dbName) }
+        : { icon: Star, label: 'Add to Favorites', onClick: () => onToggleDatabaseFavorite?.(connection.id, dbName) },
       { type: 'separator' },
-      { label: 'Export Collections...', onClick: () => onExportCollections?.(connection.id, connection.name, dbName) },
+      { icon: Download, label: 'Export Collections...', onClick: () => onExportCollections?.(connection.id, connection.name, dbName) },
     ]
     if (!isReadOnly) {
       items.push(
-        { label: 'Import...', onClick: () => onImportCollections?.(connection.id, connection.name, dbName) },
+        { icon: Upload, label: 'Import...', onClick: () => onImportCollections?.(connection.id, connection.name, dbName) },
         { type: 'separator' },
-        { label: 'Drop Database...', onClick: () => onDropDatabase(connection.id, dbName, removeDatabase), danger: true },
+        { icon: Trash2, label: 'Drop Database...', onClick: () => onDropDatabase(connection.id, dbName, removeDatabase), danger: true },
       )
     }
     onShowContextMenu(e.clientX, e.clientY, items)
@@ -375,28 +360,28 @@ export function ConnectionNode({
     const favoriteKey = `${connection.id}:${dbName}:${collName}`
     const isFavorite = favorites?.has(favoriteKey)
     const items: ContextMenuItem[] = [
-      { label: 'Open Collection', onClick: () => onOpenCollection(connection.id, dbName, collName) },
-      { label: 'View Schema...', onClick: () => onViewSchema(connection.id, dbName, collName) },
+      { icon: Layers, label: 'Open Collection', onClick: () => onOpenCollection(connection.id, dbName, collName) },
+      { icon: Waypoints, label: 'View Schema...', onClick: () => onViewSchema(connection.id, dbName, collName) },
       { type: 'separator' },
-      { label: 'Export', children: [
-        { label: 'Export as CSV...', onClick: () => setCollectionExport({ db: dbName, coll: collName, format: 'csv' }) },
-        { label: 'Export as JSON...', onClick: () => setCollectionExport({ db: dbName, coll: collName, format: 'json' }) },
+      { icon: Download, label: 'Export', children: [
+        { icon: Download, label: 'Export as CSV...', onClick: () => setCollectionExport({ db: dbName, coll: collName, format: 'csv' }) },
+        { icon: Download, label: 'Export as JSON...', onClick: () => setCollectionExport({ db: dbName, coll: collName, format: 'json' }) },
         { type: 'separator' },
-        { label: 'Export as ZIP...', onClick: () => onExportCollection?.(connection.id, connection.name, dbName, collName) },
+        { icon: Download, label: 'Export as ZIP...', onClick: () => onExportCollection?.(connection.id, connection.name, dbName, collName) },
       ]},
       { type: 'separator' },
       isFavorite
-        ? { label: 'Remove from Favorites', onClick: () => onToggleFavorite?.(connection.id, dbName, collName) }
-        : { label: 'Add to Favorites', onClick: () => onToggleFavorite?.(connection.id, dbName, collName) },
+        ? { icon: StarOff, label: 'Remove from Favorites', onClick: () => onToggleFavorite?.(connection.id, dbName, collName) }
+        : { icon: Star, label: 'Add to Favorites', onClick: () => onToggleFavorite?.(connection.id, dbName, collName) },
       { type: 'separator' },
-      { label: 'Show Stats...', onClick: () => onShowStats?.(connection.id, dbName, collName) },
-      { label: 'Manage Indexes...', onClick: () => onManageIndexes?.(connection.id, dbName, collName) },
+      { icon: ChartColumn, label: 'Show Stats...', onClick: () => onShowStats?.(connection.id, dbName, collName) },
+      { icon: FolderTree, label: 'Manage Indexes...', onClick: () => onManageIndexes?.(connection.id, dbName, collName) },
     ]
     if (!isReadOnly) {
       items.push(
         { type: 'separator' },
-        { label: 'Clear Collection...', onClick: () => onClearCollection(connection.id, dbName, collName), danger: true },
-        { label: 'Drop Collection...', onClick: () => onDropCollection(connection.id, dbName, collName, removeCollection), danger: true },
+        { icon: Eraser, label: 'Clear Collection...', onClick: () => onClearCollection(connection.id, dbName, collName), danger: true },
+        { icon: Trash2, label: 'Drop Collection...', onClick: () => onDropCollection(connection.id, dbName, collName, removeCollection), danger: true },
       )
     }
     onShowContextMenu(e.clientX, e.clientY, items)
@@ -404,17 +389,19 @@ export function ConnectionNode({
 
   const getLabel = (): ReactNode => {
     const ReadOnlyBadge = connection.readOnly ? (
-      <span className="inline-flex items-center gap-0.5 ml-1.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-warning-dark text-warning border border-warning-dark" title="Read-only connection - write operations disabled">
-        <LockIcon className="w-2.5 h-2.5" />
+      <span className="tree-lock" title="Read-only connection - write operations disabled">
+        <LockKeyhole size={10}/>
         <span>Read-Only</span>
       </span>
     ) : null
     const nameWithHighlight = searchQuery ? (
       <HighlightedText text={connection.name} searchQuery={searchQuery} />
     ) : connection.name
-    if (isConnecting) return <>{nameWithHighlight}{ReadOnlyBadge} <span className="text-text-dim">[connecting...]</span></>
-    if (isConnected) return <>{nameWithHighlight}{ReadOnlyBadge}</>
-    return <>{nameWithHighlight}{ReadOnlyBadge}</>
+    return <>
+      <span className="truncate" title={connection.name}>{nameWithHighlight}</span>
+      {ReadOnlyBadge}
+      {isConnecting && <span className="sr-only">Connecting…</span>}
+    </>
   }
 
   const connectionStatus: ConnectionStatus = isConnecting ? 'connecting' : isConnected ? 'connected' : 'disconnected'
@@ -449,7 +436,7 @@ export function ConnectionNode({
     <>
     <TreeNode
       label={getLabel()}
-      icon={<ServerIcon />}
+      icon={<Server size={15}/>}
       color={connection.color}
       connectionStatus={connectionStatus}
       statusTooltip={getStatusTooltip()}
@@ -522,7 +509,7 @@ export function ConnectionNode({
             <TreeNode
               key={db.name}
               label={dbLabel}
-              icon={<DatabaseIcon />}
+              icon={<Database size={15}/>}
               color={connection.color}
               level={level + 1}
               expanded={getDbExpanded(db.name)}
@@ -571,7 +558,7 @@ export function ConnectionNode({
                   <TreeNode
                     key={coll.name}
                     label={collLabel}
-                    icon={<CollectionIcon />}
+                    icon={<Layers size={15}/>}
                     color={connection.color}
                     count={coll.count}
                     level={level + 2}

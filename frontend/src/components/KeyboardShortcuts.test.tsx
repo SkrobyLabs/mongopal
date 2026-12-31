@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, Mock } from 'vitest'
+import { describe, it, expect, vi, Mock, afterEach } from 'vitest'
 import { render, screen, fireEvent, RenderResult } from '@testing-library/react'
 import KeyboardShortcuts, { KeyboardShortcutsProps } from './KeyboardShortcuts'
 
 describe('KeyboardShortcuts', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   const renderComponent = (props: Partial<KeyboardShortcutsProps> = {}): RenderResult => {
     const defaultProps: KeyboardShortcutsProps = {
       onClose: vi.fn(),
@@ -96,11 +98,40 @@ describe('KeyboardShortcuts', () => {
     expect(screen.getByRole('heading', { name: 'Keyboard Shortcuts' })).toBeInTheDocument()
   })
 
-  it('should render platform-specific modifier key hint', () => {
+  it.each([
+    ['MacIntel', 'Cmd', '⌘OptionF'],
+    ['Linux x86_64', 'Ctrl', 'CtrlH'],
+  ])('shows registered keys on %s and filters by chord', (platform, mod, replace) => {
+    vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue(platform)
     renderComponent()
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog.querySelector('footer')).toHaveTextContent(mod === 'Cmd' ? '⌘/ Show shortcuts' : 'Ctrl/ Show shortcuts')
+    expect(screen.getByText('Find and replace').nextElementSibling).toHaveTextContent(replace)
+    const input = screen.getByRole('textbox', { name: 'Find a shortcut' })
+    expect(input).toHaveAttribute('data-dialog-initial')
+    fireEvent.change(input, { target: { value: mod + '+k' } })
+    expect(screen.getByText('Search explorer')).toBeInTheDocument()
+    expect(screen.queryByText('Execute query')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 shortcut')
+    fireEvent.change(input, { target: { value: 'shift f10' } })
+    expect(screen.getByText('Open explorer context menu')).toBeInTheDocument()
+    expect(screen.getByText('Open tab menu')).toBeInTheDocument()
+  })
 
-    // Footer should mention the shortcut to open this modal
-    const footer = screen.getByText(/anytime to show this reference/i)
-    expect(footer).toBeInTheDocument()
+  it('filters by group or action, reports no results and clears the query', () => {
+    renderComponent()
+    const input = screen.getByRole('textbox', { name: 'Find a shortcut' })
+    fireEvent.change(input, { target: { value: 'document editor' } })
+    expect(screen.getByText('Save document')).toBeInTheDocument()
+    expect(screen.queryByText('Save connection')).not.toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'Run Query' } })
+    expect(screen.getByText('Execute query')).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'unknown' } })
+    expect(screen.getByText('No matching shortcuts')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('')
+    expect(screen.getByText('Save connection')).toBeInTheDocument()
   })
 })

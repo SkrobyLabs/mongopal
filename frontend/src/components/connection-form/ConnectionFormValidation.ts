@@ -5,7 +5,7 @@ import type { ConnectionFormData, ValidationError, TabId } from './ConnectionFor
 /**
  * Validates the entire form and returns all errors.
  */
-export function validateForm(data: ConnectionFormData): ValidationError[] {
+export function validateForm(data: ConnectionFormData, stored: { sshPassword?: boolean; socks5Password?: boolean } = {}): ValidationError[] {
   const errors: ValidationError[] = [];
 
   // Connection tab validation
@@ -15,7 +15,7 @@ export function validateForm(data: ConnectionFormData): ValidationError[] {
   errors.push(...validateAuthenticationTab(data));
 
   // Network tab validation
-  errors.push(...validateNetworkTab(data));
+  errors.push(...validateNetworkTab(data, stored));
 
   // Options tab validation
   errors.push(...validateOptionsTab(data));
@@ -48,6 +48,8 @@ function validateConnectionTab(data: ConnectionFormData): ValidationError[] {
         message: 'SRV hostname is required',
         severity: 'error',
       });
+    } else if (/[\s/?#@,]/.test(data.srvHostname)) {
+      errors.push({ field: 'srvHostname', tab: 'connection', message: 'Enter a hostname without a URI or credentials', severity: 'error' });
     }
   } else {
     // Standalone or replica set - validate hosts
@@ -59,7 +61,8 @@ function validateConnectionTab(data: ConnectionFormData): ValidationError[] {
         severity: 'error',
       });
     } else {
-      data.hosts.forEach((host, index) => {
+      const hosts = data.connectionType === 'standalone' ? data.hosts.slice(0, 1) : data.hosts;
+      hosts.forEach((host, index) => {
         if (!host.host || host.host.trim() === '') {
           errors.push({
             field: `hosts[${index}].host`,
@@ -67,8 +70,10 @@ function validateConnectionTab(data: ConnectionFormData): ValidationError[] {
             message: `Host ${index + 1} is required`,
             severity: 'error',
           });
+        } else if (/[\s/?#@,]/.test(host.host)) {
+          errors.push({ field: 'hosts[' + index + '].host', tab: 'connection', message: 'Enter a single host without a URI or credentials', severity: 'error' });
         }
-        if (host.port < 1 || host.port > 65535) {
+        if (!Number.isInteger(host.port) || host.port < 1 || host.port > 65535) {
           errors.push({
             field: `hosts[${index}].port`,
             tab: 'connection',
@@ -121,7 +126,7 @@ function validateAuthenticationTab(data: ConnectionFormData): ValidationError[] 
   return errors;
 }
 
-function validateNetworkTab(data: ConnectionFormData): ValidationError[] {
+function validateNetworkTab(data: ConnectionFormData, stored: { sshPassword?: boolean; socks5Password?: boolean }): ValidationError[] {
   const errors: ValidationError[] = [];
 
   // TLS validation (moved from authentication tab)
@@ -155,7 +160,7 @@ function validateNetworkTab(data: ConnectionFormData): ValidationError[] {
         severity: 'error',
       });
     }
-    if (data.sshPort < 1 || data.sshPort > 65535) {
+    if (!Number.isInteger(data.sshPort) || data.sshPort < 1 || data.sshPort > 65535) {
       errors.push({
         field: 'sshPort',
         tab: 'network',
@@ -165,7 +170,7 @@ function validateNetworkTab(data: ConnectionFormData): ValidationError[] {
     }
 
     if (data.sshAuthMethod === 'password') {
-      if (!data.sshPassword) {
+      if (!data.sshPassword && !stored.sshPassword) {
         errors.push({
           field: 'sshPassword',
           tab: 'network',
@@ -205,7 +210,7 @@ function validateNetworkTab(data: ConnectionFormData): ValidationError[] {
         severity: 'error',
       });
     }
-    if (data.socks5Port < 1 || data.socks5Port > 65535) {
+    if (!Number.isInteger(data.socks5Port) || data.socks5Port < 1 || data.socks5Port > 65535) {
       errors.push({
         field: 'socks5Port',
         tab: 'network',
@@ -222,7 +227,7 @@ function validateNetworkTab(data: ConnectionFormData): ValidationError[] {
           severity: 'error',
         });
       }
-      if (!data.socks5Password) {
+      if (!data.socks5Password && !stored.socks5Password) {
         errors.push({
           field: 'socks5Password',
           tab: 'network',
@@ -307,7 +312,7 @@ function validateSafetyTab(data: ConnectionFormData): ValidationError[] {
 /**
  * Validates a specific field (for on-blur validation).
  */
-export function validateField(field: string, _value: any, data: ConnectionFormData): ValidationError | null {
+export function validateField(field: string, _value: unknown, data: ConnectionFormData): ValidationError | null {
   // Run full validation and find errors for this field
   const allErrors = validateForm(data);
   return allErrors.find(e => e.field === field) || null;
