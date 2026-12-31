@@ -1,3 +1,4 @@
+import './desktop'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 // Configure Monaco to use local files (must be before any Editor imports)

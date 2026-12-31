@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -20,12 +19,7 @@ import (
 // PreviewImportFile opens a file dialog and returns info about the databases in the zip.
 func (s *Service) PreviewImportFile() (*types.ImportPreview, error) {
 	// Open file dialog
-	filePath, err := runtime.OpenFileDialog(s.state.Ctx, runtime.OpenDialogOptions{
-		Title: "Select Import File",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-		},
-	})
+	filePath, err := s.state.Dialogs.OpenFile("Select Import File", core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file dialog: %w", err)
 	}

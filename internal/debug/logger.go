@@ -1,11 +1,6 @@
 package debug
 
-import (
-	"context"
-	"sync"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-)
+import "sync"
 
 // Categories for debug logging (must match frontend DEBUG_CATEGORIES)
 const (
@@ -22,7 +17,7 @@ const (
 
 // Logger provides debug logging that emits events to the frontend
 type Logger struct {
-	ctx     context.Context
+	emit    func(string, any)
 	enabled bool
 	mu      sync.RWMutex
 }
@@ -31,20 +26,12 @@ type Logger struct {
 var globalLogger *Logger
 var once sync.Once
 
-// Init initializes the global debug logger with the Wails context
-func Init(ctx context.Context) {
-	once.Do(func() {
-		globalLogger = &Logger{
-			ctx:     ctx,
-			enabled: false,
-		}
-	})
-	// Update context if called again (e.g., after app restart)
-	if globalLogger != nil {
-		globalLogger.mu.Lock()
-		globalLogger.ctx = ctx
-		globalLogger.mu.Unlock()
-	}
+// Init directs backend diagnostics to the desktop event emitter.
+func Init(emit func(string, any)) {
+	once.Do(func() { globalLogger = &Logger{} })
+	globalLogger.mu.Lock()
+	globalLogger.emit = emit
+	globalLogger.mu.Unlock()
 }
 
 // SetEnabled enables or disables debug logging
@@ -78,15 +65,15 @@ func Log(category, message string, details map[string]interface{}) {
 
 	globalLogger.mu.RLock()
 	enabled := globalLogger.enabled
-	ctx := globalLogger.ctx
+	emit := globalLogger.emit
 	globalLogger.mu.RUnlock()
 
-	if !enabled || ctx == nil {
+	if !enabled || emit == nil {
 		return
 	}
 
 	// Emit event to frontend
-	runtime.EventsEmit(ctx, "debug:log", category, message, details)
+	emit("debug:log", map[string]any{"category": category, "message": message, "details": details})
 }
 
 // Convenience functions for each category

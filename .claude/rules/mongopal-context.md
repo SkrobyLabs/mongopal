@@ -5,8 +5,8 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 > **IMPORTANT**: When modifying project structure, adding packages, or changing documentation, update BOTH this file AND `README.md` to keep them in sync.
 
 ## Tech Stack
-- **Desktop**: Wails v2
-- **Backend**: Go 1.24+, mongo-go-driver v1.17
+- **Desktop**: Wails v3 (match the CLI and `@wailsio/runtime` to `go.mod`)
+- **Backend**: Go 1.26+, mongo-go-driver v1.17
 - **Frontend**: React 18, TypeScript 5.9+, Vite, TailwindCSS
 - **Credentials**: OS Keyring (go-keyring) with encrypted file fallback
 - **Testing**: Vitest (frontend), Go testing + testcontainers (backend)
@@ -18,7 +18,8 @@ Lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing docu
 |---------|------|
 | Thin facade for Wails bindings | `app.go` |
 | App entry point | `main.go` |
-| Wails config | `wails.json` |
+| Wails config and build tasks | `build/config.yml`, `Taskfile.yml`, `Makefile` |
+| Desktop bindings and events | `frontend/src/desktop.ts`, `frontend/src/events.ts` |
 | Unit tests | `app_test.go` |
 | Integration tests (requires Docker) | `integration_test.go` |
 
@@ -173,7 +174,7 @@ Both database-level and collection-level operations:
 make dev              # Development with hot-reload
 make build            # Build for current platform
 make build-prod       # Production optimized build
-make build-darwin     # macOS universal binary
+make build-darwin     # Separate macOS amd64 and arm64 bundles
 make build-linux      # Linux amd64
 make build-windows    # Windows amd64
 make test                      # All tests (unit + integration)

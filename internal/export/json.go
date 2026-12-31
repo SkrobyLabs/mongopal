@@ -8,21 +8,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 
+	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
 )
 
 // GetJSONSavePath opens a save dialog and returns the selected file path.
 func (s *Service) GetJSONSavePath(defaultFilename string) (string, error) {
-	filePath, err := runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Save JSON File",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "JSON Files (*.json)", Pattern: "*.json"},
-		},
-	})
+	filePath, err := s.state.Dialogs.SaveFile("Save JSON File", defaultFilename, core.FileFilter{DisplayName: "JSON Files (*.json)", Pattern: "*.json"})
 	if err != nil {
 		return "", fmt.Errorf("failed to open save dialog: %w", err)
 	}
@@ -55,18 +49,12 @@ func (s *Service) ExportCollectionAsJSON(connID, dbName, collName, defaultFilena
 		}
 
 		var err error
-		filePath, err = runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-			DefaultFilename: defaultFilename,
-			Title:           "Export Collection as JSON",
-			Filters: []runtime.FileFilter{
-				{DisplayName: "JSON Files (*.json)", Pattern: "*.json"},
-			},
-		})
+		filePath, err = s.state.Dialogs.SaveFile("Export Collection as JSON", defaultFilename, core.FileFilter{DisplayName: "JSON Files (*.json)", Pattern: "*.json"})
 		if err != nil {
 			return fmt.Errorf("failed to open save dialog: %w", err)
 		}
 		if filePath == "" {
-			runtime.EventsEmit(s.state.Ctx, "export:cancelled", map[string]interface{}{"database": dbName, "collection": collName})
+			s.state.EmitEvent("export:cancelled", map[string]interface{}{"database": dbName, "collection": collName})
 			return nil
 		}
 	}

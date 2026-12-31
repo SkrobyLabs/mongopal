@@ -685,7 +685,8 @@ export function useQueryExecution({
     let activeProfile = getCollectionProfile(connectionId, database, collection)
     if (!activeProfile && go?.GetCollectionProfile) {
       try {
-        activeProfile = await go.GetCollectionProfile(connectionId, database, collection)
+        const profile = await go.GetCollectionProfile(connectionId, database, collection)
+        activeProfile = profile && { ...profile, topFields: profile.topFields ?? [] }
         if (activeProfile) setCollectionProfile(activeProfile)
       } catch {
         /* ignore */
@@ -844,6 +845,7 @@ export function useQueryExecution({
           const wrappedQuery = wrapScriptForOutput(query)
           const result = await go.ExecuteScriptWithDatabase(connectionId, database, wrappedQuery)
           if (currentQueryId !== queryIdRef.current) return
+          if (!result) throw new Error('No script result returned')
           if (result.exitCode !== 0 || result.error) {
             throw new Error(result.error || result.output || 'Script execution failed')
           }

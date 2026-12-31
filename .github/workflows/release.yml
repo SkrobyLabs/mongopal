@@ -48,7 +48,7 @@ jobs:
           | macOS arm64 | MongoPal-macos-arm64.zip |
 
           Runtime version metadata for this release is \`${version}\`.
-          macOS artifacts are unsigned and not notarized.
+          macOS artifacts use an ad hoc signature without Apple notarization.
           EOF
 
       - name: Publish release

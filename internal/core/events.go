@@ -1,27 +1,17 @@
 package core
 
-import (
-	"context"
-	"fmt"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-)
+import "fmt"
 
 // EventEmitter defines the interface for emitting events to the UI.
 type EventEmitter interface {
 	Emit(eventName string, data interface{})
 }
 
-// WailsEventEmitter emits events using the Wails runtime.
-type WailsEventEmitter struct {
-	Ctx context.Context
-}
+// EventEmitterFunc connects the shared state to the desktop event manager.
+type EventEmitterFunc func(name string, data any)
 
-// Emit sends an event to the frontend via Wails runtime.
-func (e *WailsEventEmitter) Emit(eventName string, data interface{}) {
-	if e.Ctx != nil {
-		runtime.EventsEmit(e.Ctx, eventName, data)
-	}
+func (emit EventEmitterFunc) Emit(name string, data any) {
+	emit(name, data)
 }
 
 // NoopEventEmitter is a no-op event emitter for testing.

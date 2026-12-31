@@ -1,24 +1,17 @@
 package schema
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/peternagy/mongopal/internal/core"
 )
 
 // ExportSchemaAsJSON exports a schema result as a JSON Schema file using native save dialog.
-func ExportSchemaAsJSON(ctx context.Context, jsonContent, defaultFilename string) error {
+func ExportSchemaAsJSON(dialogs core.FileDialogs, jsonContent, defaultFilename string) error {
 	// Open native save dialog
-	filePath, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Export JSON Schema",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "JSON Files (*.json)", Pattern: "*.json"},
-		},
-	})
+	filePath, err := dialogs.SaveFile("Export JSON Schema", defaultFilename, core.FileFilter{DisplayName: "JSON Files (*.json)", Pattern: "*.json"})
 	if err != nil {
 		return fmt.Errorf("failed to open save dialog: %w", err)
 	}

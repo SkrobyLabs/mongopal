@@ -5,9 +5,11 @@ project is and how it is shaped, start with the [README](README.md) and [docs/](
 
 ## Prerequisites
 
-- Go 1.24 or later
-- Node.js 18 or later
-- Wails CLI (`make install-wails`, pinned to Wails v2.11.0)
+- Go 1.26 or later (the module selects Go 1.26.12) and Node.js 24 LTS
+- GNU Make, Bash and ImageMagick for packaging
+- Wails 3 CLI (`make install-wails` reads the version from `go.mod`)
+- macOS 12 or later with Xcode Command Line Tools, Windows with WebView2,
+  or Linux with GTK 4, WebKitGTK 6.0 and X11 development headers
 
 Optional runtime tools (only needed for the features that use them):
 
@@ -17,9 +19,10 @@ Optional runtime tools (only needed for the features that use them):
 ## Development
 
 ```bash
-make install     # install Go and frontend dependencies
-make dev         # run with hot reload for both Go and React
-make build       # production build → build/bin/
+make install-wails  # install wails3 in the Go bin directory
+make install        # install Go and frontend dependencies
+make dev            # run with hot reload for both Go and React
+make build          # production build → build/bin/
 ```
 
 ### Build for specific platforms
@@ -32,9 +35,11 @@ make build-linux     # Linux
 
 ### Regenerating Wails bindings
 
-After changing Go types or `App` facade methods, run `make generate` to refresh the
-frontend bindings. See [docs/architecture.md](docs/architecture.md) for how the facade
-and bindings fit together.
+After changing Go types or `App` methods, run `make generate` to refresh
+`frontend/bindings/`. The generated TypeScript stays out of Git. Development,
+build and frontend test targets generate it automatically. Keep the Wails module,
+`wails3` CLI and `@wailsio/runtime` on the same release. See
+[docs/architecture.md](docs/architecture.md) for how the bindings work.
 
 ## Testing
 
@@ -76,10 +81,9 @@ git push origin vX.Y.Z
 
 Pushing a `v*` tag runs the release workflow, builds platform artifacts, generates
 GitHub release notes, and publishes zipped binaries for Linux, Windows, and macOS
-(amd64 and arm64). Release builds patch `wails.json` product metadata from the tag
-version before packaging. macOS artifacts are currently unsigned and not notarized;
-users may need to allow the app in macOS Privacy & Security or remove the quarantine
-attribute manually.
+(amd64 and arm64). `scripts/build-desktop.sh` fills in the native metadata in
+`build/templates/` from the tag version. macOS bundles use an ad hoc signature
+without Apple notarization. Users may need to allow the app in Privacy & Security.
 
 ## Keyboard shortcuts
 

@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/peternagy/mongopal/internal/ai"
 	"github.com/peternagy/mongopal/internal/auth"
 	"github.com/peternagy/mongopal/internal/connection"
@@ -124,8 +122,11 @@ type App struct {
 	auth             *auth.Service
 	theme            *theme.ThemeManager
 	ai               *ai.Service
-	draftFlushMu     sync.Mutex
-	draftFlushReady  bool
+
+	draftFlushMu      sync.Mutex
+	draftFlushEnabled bool
+	draftFlushPending bool
+	quit              func()
 }
 
 // NewApp creates a new App instance
@@ -140,18 +141,13 @@ func NewApp() *App {
 }
 
 // startup is called when the app starts
-func (a *App) startup(ctx context.Context) {
-	a.state.Ctx = ctx
-	a.state.Emitter = &core.WailsEventEmitter{Ctx: ctx}
-
-	// Initialize debug logger
-	debug.Init(ctx)
+func (a *App) startup(configDir string) {
+	debug.Init(a.state.EmitEvent)
 
 	// Initialize OS authentication service with 1-minute grace period
 	a.auth = auth.NewService(1 * time.Minute)
 
 	// Initialize config directory and storage
-	configDir := storage.InitConfigDir()
 	a.storage = storage.NewService(configDir)
 	a.state.ConfigDir = configDir
 
@@ -200,32 +196,44 @@ func (a *App) shutdown(ctx context.Context) {
 	a.connection.Shutdown(ctx)
 }
 
-// beforeClose keeps the Wails process alive until the frontend has persisted
-// any debounced editor drafts. The completion callback retries the close after
-// PersistDrafts has resolved.
-func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+// shouldQuit coalesces window-close and application-quit requests. Before the
+// draft listener is installed there is no editor state to save.
+func (a *App) shouldQuit() bool {
 	a.draftFlushMu.Lock()
-	if a.draftFlushReady {
+	if !a.draftFlushEnabled {
 		a.draftFlushMu.Unlock()
-		return false
+		return true
 	}
+	pending := a.draftFlushPending
+	a.draftFlushPending = true
 	a.draftFlushMu.Unlock()
-	runtime.EventsEmit(ctx, "drafts:flush")
-	return true
+	if !pending {
+		a.state.EmitEvent("drafts:flush", nil)
+	}
+	return false
 }
 
-// CompleteDraftFlush is called by the frontend only after every active draft
-// flush has settled, allowing the next Wails close attempt to proceed.
-func (a *App) CompleteDraftFlush() {
+// CompleteDraftFlush permits the next quit only after the editors have saved.
+func (a *App) CompleteDraftFlush(saved bool) {
 	a.draftFlushMu.Lock()
-	a.draftFlushReady = true
+	pending := a.draftFlushPending
+	if pending {
+		a.draftFlushPending = false
+		a.draftFlushEnabled = !saved
+	}
 	a.draftFlushMu.Unlock()
-	runtime.Quit(a.state.Ctx)
+	if pending && saved {
+		a.quit()
+	}
 }
 
 // LoadDrafts returns recoverable editor content stored in the private config
 // directory. It deliberately accepts no connection details.
 func (a *App) LoadDrafts() (string, error) {
+	// The frontend subscribes to drafts:flush before requesting stored drafts.
+	a.draftFlushMu.Lock()
+	a.draftFlushEnabled = true
+	a.draftFlushMu.Unlock()
 	return a.storage.LoadDrafts()
 }
 
@@ -541,7 +549,7 @@ func (a *App) InferCollectionSchema(connID, dbName, collName string, sampleSize 
 }
 
 func (a *App) ExportSchemaAsJSON(jsonContent, defaultFilename string) error {
-	return schema.ExportSchemaAsJSON(a.state.Ctx, jsonContent, defaultFilename)
+	return schema.ExportSchemaAsJSON(a.state.Dialogs, jsonContent, defaultFilename)
 }
 
 // =============================================================================
@@ -578,13 +586,7 @@ func (a *App) ExportSelectiveDatabases(connID string, dbCollections map[string][
 
 // GetZipSavePath opens a native save file dialog for ZIP files and returns the selected path.
 func (a *App) GetZipSavePath(defaultFilename string) (string, error) {
-	selected, err := runtime.SaveFileDialog(a.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Save Export",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-		},
-	})
+	selected, err := a.state.Dialogs.SaveFile("Save Export", defaultFilename, core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 	if err != nil {
 		return "", fmt.Errorf("failed to open save dialog: %w", err)
 	}
@@ -603,10 +605,7 @@ func (a *App) ScanImportDir(dirPath string) ([]ImportDirEntry, error) {
 
 // GetBSONSavePath opens a native save file dialog for .archive files and returns the selected path.
 func (a *App) GetBSONSavePath(defaultFilename string) (string, error) {
-	selected, err := runtime.SaveFileDialog(a.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Save BSON Export",
-	})
+	selected, err := a.state.Dialogs.SaveFile("Save BSON Export", defaultFilename)
 	if err != nil {
 		return "", fmt.Errorf("failed to open save dialog: %w", err)
 	}
@@ -828,13 +827,7 @@ func (a *App) SetDebugEnabled(enabled bool) {
 }
 
 func (a *App) SaveDebugLogs(jsonContent, defaultFilename string) error {
-	filePath, err := runtime.SaveFileDialog(a.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Save Debug Logs",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "JSON Files (*.json)", Pattern: "*.json"},
-		},
-	})
+	filePath, err := a.state.Dialogs.SaveFile("Save Debug Logs", defaultFilename, core.FileFilter{DisplayName: "JSON Files (*.json)", Pattern: "*.json"})
 	if err != nil {
 		return fmt.Errorf("failed to open save dialog: %w", err)
 	}

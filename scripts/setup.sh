@@ -59,22 +59,16 @@ install_system_deps() {
 
     case "$PKG_MGR" in
         pacman)
-            local pkgs="gtk3 webkit2gtk base-devel"
+            local pkgs="gtk4 webkitgtk-6.0 libx11 base-devel imagemagick"
             info "Installing: $pkgs"
             sudo pacman -S --needed --noconfirm $pkgs
             ;;
         apt)
             sudo apt-get update
-            if apt-cache show libwebkit2gtk-4.1-dev &>/dev/null; then
-                info "Using webkit2gtk-4.1 (modern)"
-                sudo apt-get install -y build-essential libgtk-3-dev libwebkit2gtk-4.1-dev
-            else
-                info "Using webkit2gtk-4.0"
-                sudo apt-get install -y build-essential libgtk-3-dev libwebkit2gtk-4.0-dev
-            fi
+            sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev imagemagick
             ;;
         dnf)
-            sudo dnf install -y gtk3-devel webkit2gtk4.1-devel gcc-c++
+            sudo dnf install -y gtk4-devel webkitgtk6.0-devel libX11-devel gcc-c++ make ImageMagick
             ;;
         brew)
             if ! xcode-select -p &>/dev/null; then
@@ -84,9 +78,12 @@ install_system_deps() {
                 exit 0
             fi
             success "Xcode CLI tools available"
+            if ! has_cmd magick && ! has_cmd convert; then
+                brew install imagemagick
+            fi
             ;;
         *)
-            warn "Unknown package manager. Please ensure GTK3 and WebKit2GTK are installed."
+            warn "Unknown package manager. Please install GTK4, WebKitGTK 6.0, X11 development files and ImageMagick."
             ;;
     esac
     success "System dependencies ready"
@@ -151,14 +148,15 @@ setup_go_env() {
 install_wails() {
     setup_go_env
 
-    if has_cmd wails; then
-        local wails_version=$(wails version 2>/dev/null | head -1)
-        success "Wails already installed: $wails_version"
+    local expected
+    expected=$(awk '$1 == "github.com/wailsapp/wails/v3" {print $2}' go.mod | tr -d '\r')
+    if has_cmd wails3 && [[ "$(wails3 version 2>&1)" == "$expected" ]]; then
+        success "Wails already installed: $expected"
         return 0
     fi
 
-    info "Installing Wails CLI v2.11.0..."
-    go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+    info "Installing Wails CLI $expected..."
+    make install-wails
     success "Wails installed"
 }
 
@@ -196,12 +194,12 @@ install_hooks() {
     fi
 }
 
-# Run wails doctor to verify setup
+# Run wails3 doctor to verify setup
 run_doctor() {
     echo ""
-    info "Running 'wails doctor' to verify setup..."
+    info "Running 'wails3 doctor' to verify setup..."
     echo ""
-    wails doctor || true
+    wails3 doctor || true
     echo ""
 }
 
@@ -228,6 +226,7 @@ main() {
     install_wails
     install_go_deps
     install_frontend
+    make generate
     install_hooks
     run_doctor
 

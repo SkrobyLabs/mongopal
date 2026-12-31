@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useConnection } from './ConnectionContext'
-import { EventsOn } from '../../../wailsjs/runtime/runtime'
+import { EventsOn } from '../../events'
 
 // =============================================================================
 // Type Definitions
@@ -189,7 +189,7 @@ function saveSession(session: SessionData): void {
   }
 }
 
-function getDraftBindings(): { LoadDrafts?: () => Promise<string>; PersistDrafts?: (payload: string) => Promise<void>; CompleteDraftFlush?: () => Promise<void> } | undefined {
+function getDraftBindings() {
   return window.go?.main?.App
 }
 
@@ -253,6 +253,20 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
   const draftsRef = useRef<DraftStore>(emptyDraftStore())
   const closeHandlersRef = useRef<Map<string, CloseHandler>>(new Map())
   const draftFlushHandlersRef = useRef<Set<DraftFlushHandler>>(new Set())
+
+  // LoadDrafts enables close interception, so install the listener first.
+  useEffect(() => EventsOn('drafts:flush', () => {
+    void (async () => {
+      const results = await Promise.allSettled([...draftFlushHandlersRef.current].map(async handler => handler()))
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure) console.error('Failed to save a draft before closing:', failure.reason)
+      try {
+        await getDraftBindings()?.CompleteDraftFlush?.(!failure)
+      } catch (error) {
+        console.error('Failed to complete draft flush:', error)
+      }
+    })()
+  }), [])
 
   useEffect(() => {
     const bindings = getDraftBindings()
@@ -329,17 +343,6 @@ export function TabProvider({ children }: TabProviderProps): React.JSX.Element {
     draftFlushHandlersRef.current.add(handler)
     return () => draftFlushHandlersRef.current.delete(handler)
   }, [])
-
-  useEffect(() => EventsOn('drafts:flush', () => {
-    void (async () => {
-      await Promise.all([...draftFlushHandlersRef.current].map(handler => handler()))
-      try {
-        await getDraftBindings()?.CompleteDraftFlush?.()
-      } catch (error) {
-        console.error('Failed to complete draft flush:', error)
-      }
-    })()
-  }), [])
 
   // Update session connections when a connection is made
   const trackConnection = useCallback((connId: string): void => {

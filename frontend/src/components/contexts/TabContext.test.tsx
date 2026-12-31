@@ -4,6 +4,7 @@ import { TabProvider, useTab, TabContextValue } from './TabContext'
 import { ConnectionProvider } from './ConnectionContext'
 import { DebugProvider } from './DebugContext'
 import { NotificationProvider } from '../NotificationContext'
+import { mockEventsOn } from '../../test/setup'
 import React from 'react'
 
 // Clear localStorage before each test to prevent session persistence interference
@@ -48,6 +49,35 @@ function TestConsumer({ onMount }: TestConsumerProps): React.JSX.Element {
 }
 
 describe('TabContext', () => {
+  it('waits for all editors and reports whether the desktop can quit', async () => {
+    let ctx!: TabContextValue
+    render(
+      <AllProviders>
+        <TestConsumer onMount={value => { ctx = value }} />
+      </AllProviders>
+    )
+
+    const flush = mockEventsOn.mock.calls.find(([name]) => name === 'drafts:flush')?.[1]
+    const complete = window.go!.main!.App!.CompleteDraftFlush
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    ctx.registerDraftFlushHandler(() => pending)
+    const fail = ctx.registerDraftFlushHandler(async () => { throw new Error('write failed') })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await act(async () => { flush() })
+      expect(complete).not.toHaveBeenCalled()
+      await act(async () => { finish() })
+      expect(complete).toHaveBeenCalledWith(false)
+      fail()
+      await act(async () => { flush() })
+      expect(complete).toHaveBeenLastCalledWith(true)
+      expect(complete).toHaveBeenCalledTimes(2)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   describe('useTab hook', () => {
     it('throws error when used outside provider', () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})

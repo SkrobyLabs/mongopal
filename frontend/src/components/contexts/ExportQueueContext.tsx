@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef, ReactNode } from 'react'
-import { EventsOn } from '../../../wailsjs/runtime/runtime'
+import { EventsOn } from '../../events'
 import { useNotification } from '../NotificationContext'
 
 // Type definitions for CSV export options

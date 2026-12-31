@@ -11,19 +11,16 @@ export const mockEventsOn: Mock = vi.fn((_event: string, _callback: EventCallbac
   return () => {}
 })
 
-export const mockEventsOff: Mock = vi.fn()
-export const mockEventsEmit: Mock = vi.fn()
-
 // Mock Wails runtime module
-vi.mock('../../wailsjs/runtime/runtime', () => ({
+vi.mock('../events', () => ({
   EventsOn: (...args: [string, EventCallback]) => mockEventsOn(...args),
-  EventsOff: (...args: [string]) => mockEventsOff(...args),
-  EventsEmit: (...args: [string, ...unknown[]]) => mockEventsEmit(...args),
 }))
 
 // Create mock app bindings that satisfy the WailsAppBindings interface
 // Using type assertion to allow mock functions to satisfy the interface
 const createMockApp = (): Partial<WailsAppBindings> => ({
+  CompleteDraftFlush: vi.fn().mockResolvedValue(undefined),
+
   // Connection methods
   Connect: vi.fn(),
   Disconnect: vi.fn(),
@@ -78,13 +75,10 @@ const createMockApp = (): Partial<WailsAppBindings> => ({
   ListSavedQueries: vi.fn(),
   SaveQuery: vi.fn(),
   DeleteSavedQuery: vi.fn(),
-  UpdateSavedQuery: vi.fn(),
 
   // Favorites
-  GetFavorites: vi.fn().mockResolvedValue([]),
   AddFavorite: vi.fn().mockResolvedValue(undefined),
   RemoveFavorite: vi.fn().mockResolvedValue(undefined),
-  IsFavorite: vi.fn().mockResolvedValue(false),
   ListFavorites: vi.fn().mockResolvedValue([]),
   ListDatabaseFavorites: vi.fn().mockResolvedValue([]),
   AddDatabaseFavorite: vi.fn().mockResolvedValue(undefined),
@@ -94,8 +88,6 @@ const createMockApp = (): Partial<WailsAppBindings> => ({
   UpdateDatabaseAccessed: vi.fn(),
 
   // Aggregation
-  RunAggregation: vi.fn(),
-  ExplainAggregation: vi.fn(),
   ExplainQuery: vi.fn(),
 
   // Script methods
@@ -117,6 +109,4 @@ window.go = {
 beforeEach(() => {
   vi.clearAllMocks()
   mockEventsOn.mockClear()
-  mockEventsOff.mockClear()
-  mockEventsEmit.mockClear()
 })

@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import monacoEditor from 'vite-plugin-monaco-editor'
 
+const port = Number(process.env.WAILS_VITE_PORT) || 5280
+
 export default defineConfig({
   plugins: [
     react(),
@@ -30,11 +32,12 @@ export default defineConfig({
     include: ['monaco-editor'],
   },
   server: {
-    port: 5280,
+    host: '127.0.0.1',
+    port,
     strictPort: true,
     hmr: {
-      host: 'localhost',
-      port: 5280,
+      host: '127.0.0.1',
+      clientPort: port,
       protocol: 'ws',
     },
   },

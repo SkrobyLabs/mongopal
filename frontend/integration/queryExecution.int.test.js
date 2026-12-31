@@ -26,7 +26,7 @@ describe('Query Execution Flow', () => {
 
       // Step 3: Extract filter for backend
       const filter = parseFilterFromQuery(userQuery)
-      expect(filter).toBe('{ active: true }')
+      expect(JSON.parse(filter)).toEqual({ active: true })
 
       // Step 4: Backend returns documents (simulated)
       const backendResponse = {
@@ -57,8 +57,8 @@ describe('Query Execution Flow', () => {
       const query = 'db.users.find({ active: true }, { name: 1, email: 1 })'
 
       expect(isSimpleFindQuery(query)).toBe(true)
-      expect(parseFilterFromQuery(query)).toBe('{ active: true }')
-      expect(parseProjectionFromQuery(query)).toBe('{ name: 1, email: 1 }')
+      expect(JSON.parse(parseFilterFromQuery(query))).toEqual({ active: true })
+      expect(JSON.parse(parseProjectionFromQuery(query))).toEqual({ name: 1, email: 1 })
     })
   })
 

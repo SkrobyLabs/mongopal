@@ -99,7 +99,7 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel, openUr
         const extendedConn = await go.GetExtendedConnection(connection.id);
 
         // Track which passwords exist (but don't load them into form yet)
-        setPasswordExists(!!extendedConn.mongoPassword);
+        setPasswordExists(/^mongodb(?:\+srv)?:\/\/[^/@]*:[^/@]+@/.test(extendedConn.mongoUri));
         setSSHPasswordExists(!!extendedConn.sshPassword);
         setSSHPassphraseExists(!!extendedConn.sshPassphrase);
         setSOCKS5PasswordExists(!!extendedConn.socks5Password);
@@ -172,7 +172,7 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel, openUr
 
         // Auto-enable advanced mode if extended connection uses advanced features
         if (extendedConn.sshEnabled || extendedConn.socks5Enabled || extendedConn.tlsEnabled ||
-            (extendedConn.compressors && extendedConn.compressors.length > 0)) {
+            parsedFormData.compressors.length > 0) {
           setShowAdvanced(true);
         }
       } catch (err) {
@@ -310,7 +310,7 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel, openUr
       const go = window.go?.main?.App;
       if (!go?.GetExtendedConnection) return '';
       const extendedConn = await go.GetExtendedConnection(connection.id);
-      return extendedConn.mongoPassword || '';
+      return parseURIIntoForm(extendedConn.mongoUri).password || '';
     } catch (err) {
       console.error('Failed to load MongoDB password:', err);
       return '';
@@ -448,7 +448,6 @@ export function ConnectionFormV2({ connection, folders, onSave, onCancel, openUr
 
       // MongoDB
       mongoUri: generatedURI,
-      mongoPassword: '',
 
       // SSH
       sshEnabled: formData.sshEnabled,

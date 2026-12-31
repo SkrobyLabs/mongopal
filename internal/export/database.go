@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 
 	"github.com/peternagy/mongopal/internal/core"
@@ -113,18 +112,12 @@ func (s *Service) exportDatabases(opts DatabaseExportOptions, dbNames []string) 
 	if filePath == "" {
 		defaultFilename := buildExportFilename(connName, len(dbNames))
 		var dlgErr error
-		filePath, dlgErr = runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-			DefaultFilename: defaultFilename,
-			Title:           "Export Databases",
-			Filters: []runtime.FileFilter{
-				{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-			},
-		})
+		filePath, dlgErr = s.state.Dialogs.SaveFile("Export Databases", defaultFilename, core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 		if dlgErr != nil {
 			return fmt.Errorf("failed to open save dialog: %w", dlgErr)
 		}
 		if filePath == "" {
-			runtime.EventsEmit(s.state.Ctx, "export:cancelled")
+			s.state.EmitEvent("export:cancelled", nil)
 			return nil
 		}
 	}

@@ -1,5 +1,5 @@
 import { useState, useEffect, ReactNode } from 'react'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { EventsOn } from '../events'
 import { useNotification } from './NotificationContext'
 import { useConnection } from './contexts/ConnectionContext'
 import { useTab, Tab } from './contexts/TabContext'

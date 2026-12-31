@@ -1,40 +1,26 @@
 #!/usr/bin/env node
-/**
- * Quick test script to verify Wails signature extraction
- */
+import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
 
-import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function extractFunctionSignatures(content) {
-    const regex = /^export function (\w+)\s*\(([^)]*)\)/gm;
-    const signatures = {};
-    let match;
-    while ((match = regex.exec(content)) !== null) {
-        const name = match[1];
-        const params = match[2].trim();
-        const paramCount = params ? params.split(',').length : 0;
-        signatures[name] = paramCount;
+// Use the TypeScript parser so types such as Record<string, number> count as
+// one parameter. Wails writes these wrappers when running make generate.
+export function bindingSignatures() {
+  const path = join(dirname(fileURLToPath(import.meta.url)), 'bindings/github.com/peternagy/mongopal/app.ts')
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
+  const signatures = new Map()
+  for (const node of source.statements) {
+    if (ts.isFunctionDeclaration(node) && node.name &&
+        node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      signatures.set(node.name.text, node.parameters.length)
     }
-    return signatures;
+  }
+  return signatures
 }
 
-const wailsAppPath = join(__dirname, 'wailsjs/go/main/App.js');
-const wailsContent = readFileSync(wailsAppPath, 'utf-8');
-const signatures = extractFunctionSignatures(wailsContent);
-
-console.log('Found', Object.keys(signatures).length, 'functions');
-console.log('\nSample signatures:');
-console.log('Connect:', signatures['Connect']);
-console.log('FindDocuments:', signatures['FindDocuments']);
-console.log('UpdateDocument:', signatures['UpdateDocument']);
-console.log('ListDatabases:', signatures['ListDatabases']);
-console.log('SaveConnection:', signatures['SaveConnection']);
-
-console.log('\nAll signatures:');
-Object.entries(signatures).sort().forEach(([name, count]) => {
-    console.log(`  ${name}: ${count}`);
-});
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const signatures = bindingSignatures()
+  console.log('Found', signatures.size, 'functions')
+  for (const [name, count] of signatures) console.log(name, count)
+}

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 
 	"github.com/peternagy/mongopal/internal/types"
@@ -236,12 +235,12 @@ func (s *Service) detectAuthMechanism(connID, username, uri string) string {
 
 // mongodump/mongorestore progress line patterns.
 var (
-	reDumpDone        = regexp.MustCompile(`done dumping (\S+?)\.(\S+) \((\d+) documents?\)`)
-	reRestoreDone     = regexp.MustCompile(`finished restoring (\S+?)\.(\S+) \((\d+) document\S* (\d+) failure`)
-	reRestoreSum      = regexp.MustCompile(`(\d+) document\(s\) restored successfully`)
-	reRestoreFailed   = regexp.MustCompile(`(\d+) document\(s\) failed to restore`)
-	reContinueError   = regexp.MustCompile(`continuing through error:`)
-	reArchivePrelude  = regexp.MustCompile(`archive prelude (\S+?)\.(\S+)`)
+	reDumpDone       = regexp.MustCompile(`done dumping (\S+?)\.(\S+) \((\d+) documents?\)`)
+	reRestoreDone    = regexp.MustCompile(`finished restoring (\S+?)\.(\S+) \((\d+) document\S* (\d+) failure`)
+	reRestoreSum     = regexp.MustCompile(`(\d+) document\(s\) restored successfully`)
+	reRestoreFailed  = regexp.MustCompile(`(\d+) document\(s\) failed to restore`)
+	reContinueError  = regexp.MustCompile(`continuing through error:`)
+	reArchivePrelude = regexp.MustCompile(`archive prelude (\S+?)\.(\S+)`)
 )
 
 const toolDownloadURL = "https://www.mongodb.com/try/download/database-tools"
@@ -298,9 +297,7 @@ func CheckToolAvailability() *types.ToolAvailability {
 
 // GetBSONImportDirPath opens a native directory dialog for selecting a mongodump output directory.
 func (s *Service) GetBSONImportDirPath() (string, error) {
-	selected, err := runtime.OpenDirectoryDialog(s.state.Ctx, runtime.OpenDialogOptions{
-		Title: "Select Directory to Restore",
-	})
+	selected, err := s.state.Dialogs.OpenDirectory("Select Directory to Restore")
 	if err != nil {
 		return "", fmt.Errorf("failed to open directory dialog: %w", err)
 	}
@@ -450,10 +447,7 @@ func (s *Service) ExportWithMongodump(connID string, opts types.MongodumpOptions
 	// Determine output path
 	filePath := opts.OutputPath
 	if filePath == "" {
-		selected, err := runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-			DefaultFilename: "mongodump-export.archive",
-			Title:           "Save mongodump Export",
-		})
+		selected, err := s.state.Dialogs.SaveFile("Save mongodump Export", "mongodump-export.archive")
 		if err != nil {
 			return fmt.Errorf("failed to open save dialog: %w", err)
 		}

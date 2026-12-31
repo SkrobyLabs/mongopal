@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, ChangeEvent } from 'react'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { EventsOn } from '../events'
 import { useNotification } from './NotificationContext'
 import { useExportQueue } from './contexts/ExportQueueContext'
 import { useProgressETA } from '../hooks/useProgressETA'

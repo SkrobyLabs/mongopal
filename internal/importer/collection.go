@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -20,12 +19,7 @@ import (
 // PreviewCollectionsImportFile opens a file dialog and reads the export manifest.
 func (s *Service) PreviewCollectionsImportFile() (*types.CollectionsImportPreview, error) {
 	// Open file dialog
-	filePath, err := runtime.OpenFileDialog(s.state.Ctx, runtime.OpenDialogOptions{
-		Title: "Select Export File to Import",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-		},
-	})
+	filePath, err := s.state.Dialogs.OpenFile("Select Export File to Import", core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file dialog: %w", err)
 	}

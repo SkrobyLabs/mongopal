@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { EventsOn } from '../events'
 import { useNotification } from './NotificationContext'
 import { useExportQueue } from './contexts/ExportQueueContext'
 import ConfirmDialog from './ConfirmDialog'

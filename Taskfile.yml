@@ -1,0 +1,20 @@
+version: '3'
+
+# Wails dev and the CLI use the same build as the Make targets and CI.
+tasks:
+  build:
+    cmds:
+      - make {{if eq .DEV "true"}}dev-build{{else}}build{{end}}
+
+  package:
+    cmds:
+      - task: build
+
+  common:dev:frontend:
+    dir: frontend
+    cmds:
+      - npm run dev
+
+  run:
+    cmds:
+      - ./build/bin/MongoPal-dev{{if eq OS "windows"}}.exe{{end}}

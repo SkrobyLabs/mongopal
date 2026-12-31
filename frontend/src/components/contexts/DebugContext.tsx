@@ -1,3 +1,4 @@
+import { EventsOn } from '../../events'
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from 'react'
 
 const DEBUG_STORAGE_KEY = 'mongopal-debug-enabled'
@@ -93,7 +94,7 @@ export function DebugProvider({ children }: DebugProviderProps): React.JSX.Eleme
     try {
       localStorage.setItem(DEBUG_STORAGE_KEY, isDebugEnabled.toString())
       // Sync with backend
-      ;(window as unknown as WailsWindow).go?.main?.App?.SetDebugEnabled?.(isDebugEnabled)
+      void window.go?.main?.App?.SetDebugEnabled?.(isDebugEnabled)
     } catch (err) {
       console.error('Failed to persist debug state:', err)
     }
@@ -154,21 +155,12 @@ export function DebugProvider({ children }: DebugProviderProps): React.JSX.Eleme
     addLogEntry(DEBUG_SOURCE.FRONTEND, category, message, details)
   }, [isDebugEnabled, addLogEntry])
 
-  // Listen for backend debug events
-  useEffect(() => {
-    const runtime = (window as unknown as WailsWindow).runtime
-    if (!runtime?.EventsOn) return
-
-    const unsubscribe = runtime.EventsOn<[DebugCategory, string, unknown?]>('debug:log', (category, message, details) => {
-      // Check ref for current debug state (avoids stale closure)
-      if (!isDebugEnabledRef.current) return
-      addLogEntry(DEBUG_SOURCE.BACKEND, category, message, details || null)
-    })
-
-    return () => {
-      if (unsubscribe) unsubscribe()
+  // Wails 3 delivers the whole log entry in one event payload.
+  useEffect(() => EventsOn<BackendDebugEntry>('debug:log', ({ category, message, details }) => {
+    if (isDebugEnabledRef.current) {
+      addLogEntry(DEBUG_SOURCE.BACKEND, category, message, details ?? null)
     }
-  }, [addLogEntry])
+  }), [addLogEntry])
 
   const clearLogs = useCallback((): void => {
     setLogs([])
@@ -216,18 +208,10 @@ export function useDebugLog(category: DebugCategory): UseDebugLogReturn {
   return { log, isDebugEnabled }
 }
 
-// Wails window type - cast window to this type when accessing Wails-specific properties
-interface WailsWindow {
-  go?: {
-    main?: {
-      App?: {
-        SetDebugEnabled?: (enabled: boolean) => void
-      }
-    }
-  }
-  runtime?: {
-    EventsOn?: <T extends unknown[]>(event: string, callback: (...args: T) => void) => (() => void) | undefined
-  }
+interface BackendDebugEntry {
+  category: DebugCategory
+  message: string
+  details?: unknown
 }
 
 export default DebugContext

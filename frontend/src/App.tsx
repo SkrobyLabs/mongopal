@@ -1,5 +1,5 @@
 import { useState, useEffect, CSSProperties } from 'react'
-import { EventsOn, EventsOff } from '../wailsjs/runtime/runtime'
+import { EventsOn } from './events'
 import Sidebar from './components/sidebar'
 import TabBar from './components/TabBar'
 import CollectionView from './components/CollectionView'
@@ -29,9 +29,8 @@ import type { WailsAppBindings } from './types/wails.d'
 const DEFAULT_SIDEBAR_WIDTH = 260
 const MIN_SIDEBAR_WIDTH = 200
 const MAX_SIDEBAR_WIDTH = 500
-const BINDINGS_CHECK_DELAY = 2000 // ms to wait before showing bindings error
 
-// Wails runtime bindings will be available at window.go
+// The desktop entry point installs the generated service before React loads.
 const go: WailsAppBindings | undefined = window.go?.main?.App
 
 // Detect platform for OS-specific UI adjustments
@@ -113,9 +112,6 @@ function App(): JSX.Element {
     closeActiveTab,
   } = useTab()
 
-  const [, setBindingsReady] = useState<boolean>(!!go)
-  const [bindingsError, setBindingsError] = useState<boolean>(false)
-
   // UI state
   const [showConnectionManager, setShowConnectionManager] = useState<boolean>(false)
   const [showConnectionForm, setShowConnectionForm] = useState<boolean>(false)
@@ -134,40 +130,13 @@ function App(): JSX.Element {
   const [serverInfoModal, setServerInfoModal] = useState<ServerInfoModalState | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null)
 
-  // Check for Wails bindings availability
-  useEffect(() => {
-    // If bindings are already available, we're good
-    if (window.go?.main?.App) {
-      setBindingsReady(true)
-      return
-    }
-
-    // Check again after a short delay (bindings might load async)
-    const checkBindings = (): void => {
-      if (window.go?.main?.App) {
-        setBindingsReady(true)
-        setBindingsError(false)
-      } else {
-        setBindingsError(true)
-      }
-    }
-
-    // Wait 2 seconds before showing error (give bindings time to load)
-    const timer = setTimeout(checkBindings, BINDINGS_CHECK_DELAY)
-    return () => clearTimeout(timer)
-  }, [])
-
   // Listen for app warnings (e.g., keyring errors)
   useEffect(() => {
-    const _unsubscribe = EventsOn('app:warning', (data: AppWarningEvent) => {
+    return EventsOn('app:warning', (data: AppWarningEvent) => {
       if (data?.message) {
         notify.warning(data.message)
       }
     })
-    void _unsubscribe // Suppress unused warning - cleanup uses EventsOff
-    return () => {
-      EventsOff('app:warning')
-    }
   }, [notify])
 
   // Global keyboard shortcuts
@@ -316,7 +285,7 @@ function App(): JSX.Element {
   }
 
   // Show error if Wails bindings failed to load
-  if (bindingsError) {
+  if (!go) {
     return (
       <div className="h-screen flex flex-col bg-surface">
         {isMac && <div className="h-7 bg-surface-secondary titlebar-drag flex-shrink-0" />}

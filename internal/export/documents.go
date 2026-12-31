@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
 )
 
@@ -20,19 +19,13 @@ func (s *Service) ExportDocumentsAsZip(entries []types.DocumentExportEntry, defa
 	}
 
 	// Open native save dialog
-	filePath, err := runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Export Documents",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-		},
-	})
+	filePath, err := s.state.Dialogs.SaveFile("Export Documents", defaultFilename, core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 	if err != nil {
 		return fmt.Errorf("failed to open save dialog: %w", err)
 	}
 	if filePath == "" {
 		// User cancelled the save dialog - notify frontend
-		runtime.EventsEmit(s.state.Ctx, "export:cancelled")
+		s.state.EmitEvent("export:cancelled", nil)
 		return nil
 	}
 

@@ -18,14 +18,8 @@ interface MockConnection {
   folderId?: string
 }
 
-interface MockDatabase {
-  name: string
-}
-
-interface MockCollection {
-  name: string
-  count: number
-}
+type MockDatabase = import('../../bindings/github.com/peternagy/mongopal/models').DatabaseInfo
+type MockCollection = import('../../bindings/github.com/peternagy/mongopal/models').CollectionInfo
 
 interface MockFolder {
   id: string
@@ -133,14 +127,14 @@ beforeEach(() => {
   // Update the existing window.go from test setup
   if (window.go?.main?.App) {
     window.go.main.App.ListDatabases = vi.fn().mockResolvedValue([
-      { name: 'myapp_production' },
-      { name: 'myapp_staging' },
-      { name: 'analytics' },
+      { name: 'myapp_production', sizeOnDisk: 0, empty: false },
+      { name: 'myapp_staging', sizeOnDisk: 0, empty: false },
+      { name: 'analytics', sizeOnDisk: 0, empty: false },
     ] as MockDatabase[])
     window.go.main.App.ListCollections = vi.fn().mockResolvedValue([
-      { name: 'users', count: 1000 },
-      { name: 'orders', count: 5000 },
-      { name: 'products', count: 500 },
+      { name: 'users', type: 'collection', count: 1000 },
+      { name: 'orders', type: 'collection', count: 5000 },
+      { name: 'products', type: 'collection', count: 500 },
     ] as MockCollection[])
     window.go.main.App.UpdateDatabaseAccessed = vi.fn().mockResolvedValue(undefined)
   }
@@ -227,7 +221,7 @@ describe('Sidebar Search', () => {
     expect(screen.getByRole('status', { name: 'Loading collections for myapp_staging' })).toBeInTheDocument()
     expect(listCollections).toHaveBeenCalledTimes(2)
 
-    await act(async () => pending.myapp_production([{ name: 'users', count: 10 }]))
+    await act(async () => pending.myapp_production([{ name: 'users', type: 'collection', count: 10 }]))
     expect(screen.queryByRole('status', { name: 'Loading collections for myapp_production' })).not.toBeInTheDocument()
     expect(screen.getByText('users')).toBeInTheDocument()
     expect(screen.getByRole('status', { name: 'Loading collections for myapp_staging' })).toBeInTheDocument()
@@ -302,7 +296,7 @@ describe('Sidebar Search', () => {
     expect(window.go?.main?.App?.ListDatabases).toHaveBeenCalledWith('conn1')
 
     await act(async () => {
-      resolveDatabases([{ name: 'myapp_production' }])
+      resolveDatabases([{ name: 'myapp_production', sizeOnDisk: 0, empty: false }])
     })
 
     await waitFor(() => {
@@ -310,7 +304,7 @@ describe('Sidebar Search', () => {
     })
 
     await act(async () => {
-      resolveCollections([{ name: 'users', count: 1000 }])
+      resolveCollections([{ name: 'users', type: 'collection', count: 1000 }])
     })
 
     await waitFor(() => {
@@ -636,8 +630,8 @@ describe('Sidebar Search', () => {
     await screen.findByText('myapp_production')
 
     mockRefreshConnection.mockResolvedValueOnce([
-      { name: 'myapp_production' },
-      { name: 'new_database' },
+      { name: 'myapp_production', sizeOnDisk: 0, empty: false },
+      { name: 'new_database', sizeOnDisk: 0, empty: false },
     ])
     fireEvent.contextMenu(productionServer)
     fireEvent.click(screen.getByText('Refresh'))

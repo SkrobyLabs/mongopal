@@ -1,0 +1,16 @@
+{
+  "fixed": {
+    "file_version": "@NUMERIC_VERSION@",
+    "product_version": "@NUMERIC_VERSION@"
+  },
+  "info": {
+    "0409": {
+      "FileVersion": "@VERSION@",
+      "ProductVersion": "@VERSION@",
+      "CompanyName": "MongoPal",
+      "FileDescription": "Lightweight MongoDB Explorer",
+      "LegalCopyright": "Copyright 2024 MongoPal",
+      "ProductName": "MongoPal"
+    }
+  }
+}

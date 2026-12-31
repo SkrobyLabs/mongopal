@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, JSX } from 'react'
-import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime'
+import { EventsOn } from '../../events'
 import { regenerateMonacoThemes } from '../../monacoConfig'
 import type { Theme, ThemeColors } from '../../types/wails.d'
 
@@ -152,7 +152,7 @@ export function ThemeProvider({ children }: ThemeProviderProps): JSX.Element {
         }
         if (go?.GetThemes) {
           const all = await go.GetThemes()
-          setThemes(all)
+          setThemes(all ?? [])
         }
       } catch (err) {
         console.error('Failed to load theme:', err)
@@ -169,20 +169,20 @@ export function ThemeProvider({ children }: ThemeProviderProps): JSX.Element {
 
   // Listen for theme events from backend
   useEffect(() => {
-    EventsOn('theme:changed', (theme: Theme) => {
+    const unsubscribeTheme = EventsOn('theme:changed', (theme: Theme) => {
       setCurrentTheme(theme)
       applyThemeColors(theme.colors)
     })
-    EventsOn('theme:list-changed', () => {
+    const unsubscribeList = EventsOn('theme:list-changed', () => {
       const go = window.go?.main?.App
       if (go?.GetThemes) {
-        go.GetThemes().then(setThemes).catch(console.error)
+        go.GetThemes().then(themes => setThemes(themes ?? [])).catch(console.error)
       }
     })
 
     return () => {
-      EventsOff('theme:changed')
-      EventsOff('theme:list-changed')
+      unsubscribeTheme()
+      unsubscribeList()
     }
   }, [])
 

@@ -13,22 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
 )
 
 // GetCSVSavePath opens a save dialog and returns the selected file path.
 func (s *Service) GetCSVSavePath(defaultFilename string) (string, error) {
-	filePath, err := runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Save CSV File",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "CSV Files (*.csv)", Pattern: "*.csv"},
-		},
-	})
+	filePath, err := s.state.Dialogs.SaveFile("Save CSV File", defaultFilename, core.FileFilter{DisplayName: "CSV Files (*.csv)", Pattern: "*.csv"})
 	if err != nil {
 		return "", fmt.Errorf("failed to open save dialog: %w", err)
 	}
@@ -102,18 +96,12 @@ func (s *Service) ExportCollectionAsCSV(connID, dbName, collName, defaultFilenam
 
 		// Open save dialog
 		var err error
-		filePath, err = runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-			DefaultFilename: defaultFilename,
-			Title:           "Export Collection as CSV",
-			Filters: []runtime.FileFilter{
-				{DisplayName: "CSV Files (*.csv)", Pattern: "*.csv"},
-			},
-		})
+		filePath, err = s.state.Dialogs.SaveFile("Export Collection as CSV", defaultFilename, core.FileFilter{DisplayName: "CSV Files (*.csv)", Pattern: "*.csv"})
 		if err != nil {
 			return fmt.Errorf("failed to open save dialog: %w", err)
 		}
 		if filePath == "" {
-			runtime.EventsEmit(s.state.Ctx, "export:cancelled", map[string]interface{}{"database": dbName, "collection": collName})
+			s.state.EmitEvent("export:cancelled", map[string]interface{}{"database": dbName, "collection": collName})
 			return nil
 		}
 	}

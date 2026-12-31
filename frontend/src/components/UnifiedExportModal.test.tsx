@@ -7,7 +7,7 @@ import UnifiedExportModal from './UnifiedExportModal'
 // Event handlers storage - supports multiple handlers per event
 const eventHandlerMap: Record<string, ((data: unknown) => void)[]> = {}
 
-vi.mock('../../wailsjs/runtime/runtime', () => ({
+vi.mock('../events', () => ({
   EventsOn: vi.fn((event: string, handler: (data: unknown) => void) => {
     if (!eventHandlerMap[event]) {
       eventHandlerMap[event] = []
@@ -18,7 +18,6 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
       if (idx >= 0) eventHandlerMap[event].splice(idx, 1)
     }
   }),
-  EventsOff: vi.fn(),
 }))
 
 const emitEvent = (eventName: string, data: unknown): void => {

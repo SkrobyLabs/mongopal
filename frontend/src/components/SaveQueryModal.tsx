@@ -14,7 +14,7 @@ export interface ExistingQuery {
   id: string
   name: string
   description?: string
-  queryMode?: 'mongo' | 'sql'
+  queryMode?: SavedQuery['queryMode']
   formatVersion?: number
 }
 

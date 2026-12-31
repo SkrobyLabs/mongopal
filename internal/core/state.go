@@ -31,7 +31,7 @@ type AppState struct {
 	ImportCancel       context.CancelFunc            // Cancel function for ongoing import
 	ExportPause        *PauseController              // Pause controller for export operations
 	ImportPause        *PauseController              // Pause controller for import operations
-	Ctx                context.Context               // Wails context
+	Dialogs            FileDialogs                   // Native file and directory selection
 	DisableEvents      bool                          // Disable event emission (for tests)
 	Emitter            EventEmitter                  // Event emitter for UI notifications
 }

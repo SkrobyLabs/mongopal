@@ -1,11 +1,12 @@
-.PHONY: help dev run build build-prod build-darwin build-windows build-linux build-windows-amd64 build-macos-amd64 build-macos-arm64 build-linux-amd64 clean install test test-unit test-unit-go test-unit-frontend typecheck test-watch test-integration test-integration-go test-integration-frontend test-coverage test-coverage-go test-coverage-frontend setup setup-quick install-hooks install-frontend install-wails generate doctor fmt lint frontend-dist frontend-dist-placeholder appicon seed-testdb seed-testdb-stop .require-wails
+.PHONY: help dev dev-build native-icons run build build-prod build-darwin build-windows build-linux build-windows-amd64 build-macos-amd64 build-macos-arm64 build-linux-amd64 clean install test test-unit test-unit-go test-unit-frontend typecheck test-watch test-integration test-integration-go test-integration-frontend test-coverage test-coverage-go test-coverage-frontend setup setup-quick install-hooks install-frontend install-wails generate doctor fmt lint frontend-build frontend-dist-placeholder appicon seed-testdb seed-testdb-stop .require-wails
 
 # Ensure Go bin is in PATH
 GOBIN ?= $(shell go env GOPATH 2>/dev/null)/bin
 export PATH := $(GOBIN):$(PATH)
 
-WAILS_VERSION ?= v2.11.0
-WAILS ?= $(shell command -v wails 2>/dev/null || echo "$(GOBIN)/wails")
+WAILS_VERSION := $(shell awk '$$1 == "github.com/wailsapp/wails/v3" {print $$2}' go.mod | tr -d '\r')
+WAILS3 ?= $(shell command -v wails3 2>/dev/null || echo "$(GOBIN)/wails3")
+NATIVE_TARGET := $(shell go env GOOS)/$(shell go env GOARCH)
 MAGICK ?= $(shell command -v magick 2>/dev/null || command -v convert 2>/dev/null)
 UNAME_S := $(shell uname -s 2>/dev/null || echo "")
 ifeq ($(OS),Windows_NT)
@@ -13,13 +14,11 @@ DETECTED_OS := Windows
 else
 DETECTED_OS := $(UNAME_S)
 endif
-BUILD_TAGS ?= $(shell if [ "$(UNAME_S)" = "Linux" ] && ! pkg-config --exists webkit2gtk-4.0 2>/dev/null && pkg-config --exists webkit2gtk-4.1 2>/dev/null; then echo "webkit2_41"; fi)
-BUILD_TAG_FLAGS := $(if $(strip $(BUILD_TAGS)),-tags "$(BUILD_TAGS)",)
 GIT_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo "")
 GIT_DIRTY ?= $(shell git diff --quiet 2>/dev/null && git diff --cached --quiet 2>/dev/null && echo "false" || echo "true")
 APP_VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null | sed 's/^v//' || true)
 VERSION_LDFLAGS := -X main.AppVersion=$(APP_VERSION) -X main.GitCommit=$(GIT_COMMIT) -X main.GitDirty=$(GIT_DIRTY)
-BUILD_FLAGS := -trimpath $(BUILD_TAG_FLAGS) -ldflags "-s -w $(VERSION_LDFLAGS)"
+export WAILS3 VERSION_LDFLAGS APP_VERSION
 
 # Default target
 .DEFAULT_GOAL := help
@@ -108,27 +107,24 @@ install:
 	go mod download
 
 install-wails:
-	go install github.com/wailsapp/wails/v2/cmd/wails@$(WAILS_VERSION)
+	go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION)
 
 # ===========================================
 # Development
 # ===========================================
 
-# Ensure frontend dist exists (Go embed requires it)
-frontend-dist:
-	@if [ ! -d "frontend/dist" ]; then \
-		echo "Building frontend (first run)..."; \
-		cd frontend && npm run build; \
-	fi
-
+# The binding generator loads the Go package, which embeds frontend/dist.
 frontend-dist-placeholder:
-	@if [ ! -d "frontend/dist" ]; then \
+	@if [ ! -f "frontend/dist/index.html" ]; then \
 		mkdir -p frontend/dist; \
 		printf '<!doctype html><title>placeholder</title>\n' > frontend/dist/index.html; \
 	fi
 
-dev: generate frontend-dist
-	$(WAILS) dev
+dev: .require-wails
+	PATH="$$(dirname "$(WAILS3)"):$$PATH" "$(WAILS3)" dev -port 5280
+
+dev-build: generate
+	bash scripts/build-desktop.sh $(NATIVE_TARGET) MongoPal-dev dev
 
 # ===========================================
 # Build
@@ -145,14 +141,25 @@ build/appicon.png: build/appicon.svg
 	"$(MAGICK)" -background none $< -resize 1024x1024 $@
 
 .require-wails:
-	@if [ ! -x "$(WAILS)" ]; then \
-		echo "Wails CLI not found. Install it with: make install-wails"; \
-		exit 1; \
+	@if [ "$$("$(WAILS3)" version 2>&1 | tr -d '\r')" != "$(WAILS_VERSION)" ]; then \
+		echo "Wails $(WAILS_VERSION) required. Run make install-wails."; exit 1; \
+	fi
+	@if [ "v$$(node -p "require('./frontend/package.json').dependencies['@wailsio/runtime']")" != "$(WAILS_VERSION)" ]; then \
+		echo "Pin @wailsio/runtime to the Wails version in go.mod."; exit 1; \
 	fi
 
-# Build for current platform
-build: .require-wails appicon generate
-	$(WAILS) build $(BUILD_TAG_FLAGS) -ldflags "$(VERSION_LDFLAGS)"
+native-icons: .require-wails appicon
+	@mkdir -p build/bin
+	"$(WAILS3)" generate icons -input build/appicon.png -macfilename build/bin/icons.icns -windowsfilename build/bin/icon.ico
+
+frontend-build: generate
+	cd frontend && npm run build
+
+.PHONY: frontend-dist
+frontend-dist: frontend-build
+
+build build-prod: frontend-build native-icons
+	bash scripts/build-desktop.sh $(NATIVE_TARGET) MongoPal release
 
 # Windows locks running executables, so stop its old instances before building.
 # On macOS/Linux, keep the old instance running until the build succeeds.
@@ -204,34 +211,20 @@ else
 	fi
 endif
 
-# Build for production (optimized)
-build-prod: .require-wails appicon generate
-	$(WAILS) build $(BUILD_FLAGS)
-
-# Build for specific platforms
-build-darwin: appicon generate build-macos-amd64 build-macos-arm64
+build-darwin: build-macos-amd64 build-macos-arm64
 
 build-windows: build-windows-amd64
 
 build-linux: build-linux-amd64
 
-build-windows-amd64: .require-wails appicon generate
-	$(WAILS) build -platform windows/amd64 -o MongoPal-windows-amd64.exe $(BUILD_FLAGS)
+build-windows-amd64: frontend-build native-icons
+	bash scripts/build-desktop.sh windows/amd64 MongoPal-windows-amd64 release
 
-build-macos-amd64: .require-wails appicon generate
-	$(WAILS) build -platform darwin/amd64 -o MongoPal-macos-amd64 $(BUILD_FLAGS)
-	@if [ -d build/bin/MongoPal.app ] && [ ! -d build/bin/MongoPal-macos-amd64.app ]; then mv build/bin/MongoPal.app build/bin/MongoPal-macos-amd64.app; fi
-	@if [ -d build/bin/mongopal.app ] && [ ! -d build/bin/MongoPal-macos-amd64.app ]; then mv build/bin/mongopal.app build/bin/MongoPal-macos-amd64.app; fi
-	@test -d build/bin/MongoPal-macos-amd64.app
+build-macos-amd64 build-macos-arm64: build-macos-%: frontend-build native-icons
+	bash scripts/build-desktop.sh darwin/$* MongoPal-macos-$* release
 
-build-macos-arm64: .require-wails appicon generate
-	$(WAILS) build -platform darwin/arm64 -o MongoPal-macos-arm64 $(BUILD_FLAGS)
-	@if [ -d build/bin/MongoPal.app ] && [ ! -d build/bin/MongoPal-macos-arm64.app ]; then mv build/bin/MongoPal.app build/bin/MongoPal-macos-arm64.app; fi
-	@if [ -d build/bin/mongopal.app ] && [ ! -d build/bin/MongoPal-macos-arm64.app ]; then mv build/bin/mongopal.app build/bin/MongoPal-macos-arm64.app; fi
-	@test -d build/bin/MongoPal-macos-arm64.app
-
-build-linux-amd64: .require-wails appicon generate
-	$(WAILS) build -platform linux/amd64 -o MongoPal-linux-amd64 $(BUILD_FLAGS)
+build-linux-amd64: frontend-build
+	bash scripts/build-desktop.sh linux/amd64 MongoPal-linux-amd64 release
 
 # ===========================================
 # Testing
@@ -244,7 +237,7 @@ test: test-unit test-integration
 test-unit: test-unit-frontend test-unit-go
 
 # Run Go unit tests
-test-unit-go: frontend-dist
+test-unit-go: frontend-dist-placeholder
 	go test -v ./...
 
 # Run TypeScript type checking
@@ -256,14 +249,14 @@ test-unit-frontend: generate typecheck
 	cd frontend && npm test
 
 # Run frontend tests in watch mode
-test-watch:
+test-watch: generate
 	cd frontend && npm run test:watch
 
 # Run all integration tests (requires Docker)
 test-integration: test-integration-frontend test-integration-go
 
 # Run Go integration tests (requires Docker)
-test-integration-go:
+test-integration-go: frontend-dist-placeholder
 	go test -v -tags=integration -timeout=5m ./...
 
 # Run frontend integration tests
@@ -274,7 +267,7 @@ test-integration-frontend: generate
 test-coverage: test-coverage-go test-coverage-frontend
 
 # Run Go tests with coverage
-test-coverage-go:
+test-coverage-go: frontend-dist-placeholder
 	go test -v -coverprofile=coverage.out ./...
 	go tool cover -html=coverage.out -o coverage.html
 	@echo "Coverage report generated: coverage.html"
@@ -290,20 +283,16 @@ test-coverage-frontend: generate
 # Clean build artifacts
 clean:
 	rm -rf build/bin
-	rm -rf frontend/dist
+	rm -rf frontend/dist frontend/bindings
 	rm -rf frontend/node_modules
 
 # Generate Wails bindings
 generate: .require-wails frontend-dist-placeholder
-	$(WAILS) generate module
-	@if [ -d frontend/wailsjs/wailsjs ]; then \
-		ln -sfn wailsjs/go frontend/wailsjs/go; \
-		ln -sfn wailsjs/runtime frontend/wailsjs/runtime; \
-	fi
+	"$(WAILS3)" generate bindings -ts -i -names -noevents -noindex .
 
 # Check Wails doctor
 doctor:
-	$(WAILS) doctor
+	"$(WAILS3)" doctor
 
 # Format code
 fmt:
@@ -311,8 +300,8 @@ fmt:
 	cd frontend && npm run format
 
 # Lint
-lint:
-	go vet $(BUILD_TAG_FLAGS) ./...
+lint: frontend-dist-placeholder
+	go vet ./...
 	golangci-lint run || true
 	cd frontend && npm run lint
 

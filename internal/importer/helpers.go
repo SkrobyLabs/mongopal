@@ -8,8 +8,6 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/storage"
 )
@@ -30,17 +28,14 @@ func NewService(state *core.AppState, connStore *storage.ConnectionService) *Ser
 
 // GetImportFilePath opens a file dialog for selecting import files and returns the chosen path.
 func (s *Service) GetImportFilePath() (string, error) {
-	filePath, err := runtime.OpenFileDialog(s.state.Ctx, runtime.OpenDialogOptions{
-		Title: "Select file to import",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Supported Files (*.json, *.ndjson, *.csv, *.tsv, *.zip, *.archive)", Pattern: "*.json;*.ndjson;*.csv;*.tsv;*.zip;*.archive"},
-			{DisplayName: "JSON Files (*.json, *.ndjson)", Pattern: "*.json;*.ndjson"},
-			{DisplayName: "CSV Files (*.csv, *.tsv)", Pattern: "*.csv;*.tsv"},
-			{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
-			{DisplayName: "MongoDB Archive (*.archive)", Pattern: "*.archive"},
-			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
-		},
-	})
+	filePath, err := s.state.Dialogs.OpenFile("Select file to import",
+		core.FileFilter{DisplayName: "Supported Files (*.json, *.ndjson, *.csv, *.tsv, *.zip, *.archive)", Pattern: "*.json;*.ndjson;*.csv;*.tsv;*.zip;*.archive"},
+		core.FileFilter{DisplayName: "JSON Files (*.json, *.ndjson)", Pattern: "*.json;*.ndjson"},
+		core.FileFilter{DisplayName: "CSV Files (*.csv, *.tsv)", Pattern: "*.csv;*.tsv"},
+		core.FileFilter{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
+		core.FileFilter{DisplayName: "MongoDB Archive (*.archive)", Pattern: "*.archive"},
+		core.FileFilter{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+	)
 	if err != nil {
 		return "", fmt.Errorf("failed to open file dialog: %w", err)
 	}

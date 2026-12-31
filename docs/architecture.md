@@ -1,9 +1,9 @@
 <!-- solution-docs:begin architecture -->
 # Architecture
 
-MongoPal is a [Wails v2](https://wails.io) desktop application: a Go backend compiled
-into a native binary, driving a React/TypeScript frontend rendered in the platform
-webview. The two halves communicate over Wails' generated IPC bindings.
+MongoPal uses [Wails 3](https://wails.io) to connect a native Go backend with a
+React/TypeScript frontend in the platform webview. The two halves communicate over
+Wails' generated IPC bindings.
 
 ## Context
 
@@ -66,9 +66,13 @@ graph TD
 
 ### Components
 
-- **App facade (`app.go`)** — the single class Wails exposes to the frontend. Every
-  binding method is a thin delegation to an internal service; the facade owns no business
-  logic. It also re-exports the shared types so Wails can generate matching TypeScript.
+- **Desktop host (`main.go`)** — creates the window, registers `App` as a Wails service,
+  and provides native dialogs and events. Closing the window or quitting the app
+  gives editors a chance to save their drafts before the host disconnects clients.
+- **App facade (`app.go`)** — delegates requests to internal services. `make generate`
+  generates TypeScript from its methods and types. `frontend/src/desktop.ts` exposes
+  those bindings as `window.go.main.App` before React starts. `frontend/src/events.ts`
+  passes each Wails event's data to the subscribed components.
 - **AppState (`internal/core`)** — the central, mutex-guarded state container: the map of
   live MongoDB clients keyed by connection, saved connections and folders, in-flight
   operation handles (with their cancel functions), and the event emitter. Every service

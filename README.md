@@ -4,6 +4,9 @@
 A lightweight, cross-platform MongoDB GUI for exploring, viewing, and editing documents —
 a fast native desktop client for the everyday **explore → query → edit → move data** loop.
 
+MongoPal uses Wails 3 to run a Go backend and React frontend in a native window.
+See [Contributing](CONTRIBUTING.md) for setup and platform requirements.
+
 ## Who it's for
 
 Developers and data-focused engineers who read from and write to MongoDB regularly and

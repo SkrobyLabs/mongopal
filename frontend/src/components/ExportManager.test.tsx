@@ -4,7 +4,7 @@ import { NotificationProvider } from './NotificationContext'
 import ExportManager from './ExportManager'
 import { ExportQueueProvider, ImportOutcome, useExportQueue } from './contexts/ExportQueueContext'
 
-vi.mock('../../wailsjs/runtime/runtime', () => ({
+vi.mock('../events', () => ({
   EventsOn: vi.fn(() => () => undefined),
 }))
 

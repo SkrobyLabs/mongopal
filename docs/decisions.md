@@ -10,9 +10,8 @@ code and its comments; where the record is thinner it is marked low-confidence.
 (tables, editors, drag-and-drop trees), direct use of the MongoDB driver, and system-level
 access to the OS keyring.
 
-**Decision.** Build on Wails v2 — a Go backend compiled to a single native binary with a
-React/TypeScript frontend in the platform webview — instead of Electron (bundles a full
-browser) or a hosted web app (no local keyring or subprocess access).
+**Decision.** Build on Wails 3 with a Go backend compiled to a single native binary
+and a React/TypeScript frontend in the platform webview.
 
 **Consequence.** Small, fast-starting native binaries and first-class Go concurrency for
 background export/import, at the cost of being desktop-only and coupled to Wails' release

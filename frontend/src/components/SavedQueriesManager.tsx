@@ -362,7 +362,6 @@ export default function SavedQueriesManager({
           database={editingQuery.database}
           collection={editingQuery.collection}
           query={editingQuery.query}
-          queryMode={editingQuery.queryMode}
           existingQuery={editingQuery}
           onSaved={handleEditSaved}
         />

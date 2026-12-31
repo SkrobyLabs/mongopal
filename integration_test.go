@@ -19,19 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/peternagy/mongopal/internal/connection"
-	"github.com/peternagy/mongopal/internal/core"
-	"github.com/peternagy/mongopal/internal/database"
-	"github.com/peternagy/mongopal/internal/document"
-	"github.com/peternagy/mongopal/internal/export"
-	"github.com/peternagy/mongopal/internal/importer"
-	"github.com/peternagy/mongopal/internal/schema"
-	"github.com/peternagy/mongopal/internal/script"
-	"github.com/peternagy/mongopal/internal/storage"
 	"github.com/peternagy/mongopal/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go/modules/mongodb"
+	"github.com/zalando/go-keyring"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -45,6 +37,18 @@ type testContext struct {
 	client    *mongo.Client
 	app       *App
 	connID    string
+}
+
+// Exercise the same service initialization as the desktop with isolated storage.
+func integrationApp(t testing.TB, id, uri string) *App {
+	t.Helper()
+	keyring.MockInit()
+	app := NewApp()
+	app.startup(t.TempDir())
+	require.NoError(t, app.SaveExtendedConnection(ExtendedConnection{
+		ID: id, Name: "Test Connection", MongoURI: uri, CreatedAt: time.Now(),
+	}))
+	return app
 }
 
 // setupTestContainer starts a MongoDB container and returns the connection details
@@ -63,33 +67,8 @@ func setupTestContainer(t *testing.T) *testContext {
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
 	require.NoError(t, err, "Failed to connect to MongoDB")
 
-	// Create app instance
-	app := NewApp()
-	app.state.Ctx = ctx
-	app.state.ConfigDir = t.TempDir()
-	app.state.Emitter = &core.NoopEventEmitter{} // Disable Wails event emission in tests
-
-	// Save a test connection
 	connID := "test-conn-1"
-	app.state.SavedConnections = []types.SavedConnection{
-		{
-			ID:        connID,
-			Name:      "Test Connection",
-			URI:       uri,
-			CreatedAt: time.Now(),
-		},
-	}
-
-	// Initialize services (normally done in startup)
-	app.connStore = storage.NewConnectionService(app.state, app.storage, app.credential)
-	app.folderSvc = storage.NewFolderService(app.state, app.storage)
-	app.connection = connection.NewService(app.state, app.connStore)
-	app.database = database.NewService(app.state)
-	app.document = document.NewService(app.state)
-	app.schema = schema.NewService(app.state)
-	app.export = export.NewService(app.state, app.connStore)
-	app.importer = importer.NewService(app.state, app.connStore)
-	app.script = script.NewService(app.connStore)
+	app := integrationApp(t, connID, uri)
 
 	return &testContext{
 		container: container,
@@ -900,25 +879,8 @@ func BenchmarkIntegration_FindDocuments(b *testing.B) {
 	}
 	coll.InsertMany(ctx, docs)
 
-	// Create app
-	app := NewApp()
-	app.state.Ctx = ctx
-	app.state.ConfigDir = b.TempDir()
-	app.state.Emitter = &core.NoopEventEmitter{}
-	app.state.SavedConnections = []types.SavedConnection{{ID: "bench", Name: "Bench", URI: uri}}
-
-	// Initialize services
-	app.connStore = storage.NewConnectionService(app.state, app.storage, app.credential)
-	app.folderSvc = storage.NewFolderService(app.state, app.storage)
-	app.connection = connection.NewService(app.state, app.connStore)
-	app.database = database.NewService(app.state)
-	app.document = document.NewService(app.state)
-	app.schema = schema.NewService(app.state)
-	app.export = export.NewService(app.state, app.connStore)
-	app.importer = importer.NewService(app.state, app.connStore)
-	app.script = script.NewService(app.connStore)
-
-	app.Connect("bench")
+	app := integrationApp(b, "bench", uri)
+	require.NoError(b, app.Connect("bench"))
 	defer app.Disconnect("bench")
 
 	b.ResetTimer()

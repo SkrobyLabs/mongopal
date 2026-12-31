@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mongodb.org/mongo-driver/bson"
 
+	"github.com/peternagy/mongopal/internal/core"
 	"github.com/peternagy/mongopal/internal/types"
 )
 
@@ -57,19 +57,13 @@ func (s *Service) ExportCollections(connID, dbName string, collNames []string) e
 	timestamp := time.Now().Format("2006-01-02")
 	defaultFilename := fmt.Sprintf("%s-%s-%dc-%s.zip", safeName, safeDbName, len(collNames), timestamp)
 
-	filePath, err := runtime.SaveFileDialog(s.state.Ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultFilename,
-		Title:           "Export Collections",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"},
-		},
-	})
+	filePath, err := s.state.Dialogs.SaveFile("Export Collections", defaultFilename, core.FileFilter{DisplayName: "Zip Files (*.zip)", Pattern: "*.zip"})
 	if err != nil {
 		return fmt.Errorf("failed to open save dialog: %w", err)
 	}
 	if filePath == "" {
 		// User cancelled the save dialog - notify frontend
-		runtime.EventsEmit(s.state.Ctx, "export:cancelled")
+		s.state.EmitEvent("export:cancelled", nil)
 		return nil
 	}
 

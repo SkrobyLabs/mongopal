@@ -7,13 +7,12 @@ import { NotificationProvider } from '../NotificationContext'
 type EventHandler = (data: unknown) => void
 let eventHandlers: Record<string, EventHandler> = {}
 
-// Mock EventsOn/EventsOff - capture handlers for simulation
-vi.mock('../../../wailsjs/runtime/runtime', () => ({
+// Mock EventsOn - capture handlers for simulation
+vi.mock('../../events', () => ({
   EventsOn: vi.fn((event: string, handler: EventHandler) => {
     eventHandlers[event] = handler
     return () => { delete eventHandlers[event] }
   }),
-  EventsOff: vi.fn(),
 }))
 
 // Mock the go object

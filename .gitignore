@@ -1,6 +1,6 @@
 # Build outputs
 build/bin/
-mongopal
+/mongopal
 build/darwin/
 build/windows/
 frontend/dist/
@@ -22,8 +22,8 @@ frontend/node_modules
 .DS_Store
 Thumbs.db
 
-# Wails
-wails.json.bak
+# Windows desktop resources
+/mongopal_windows_*.syso
 
 # Generated icon (rebuilt from appicon.svg)
 build/appicon.png
@@ -51,6 +51,7 @@ coverage/
 *.coverprofile
 
 # Wails generated bindings (regenerated via `make generate`)
+frontend/bindings/
 frontend/wailsjs/
 
 # Local planning/task files

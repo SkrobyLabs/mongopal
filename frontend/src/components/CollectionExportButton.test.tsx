@@ -4,10 +4,9 @@ import { NotificationProvider } from './NotificationContext'
 import { ExportQueueProvider } from './contexts/ExportQueueContext'
 import CollectionExportButton, { CollectionExportButtonProps } from './CollectionExportButton'
 
-// Mock EventsOn/EventsOff
-vi.mock('../../wailsjs/runtime/runtime', () => ({
+// Mock EventsOn
+vi.mock('../events', () => ({
   EventsOn: vi.fn(() => vi.fn()),
-  EventsOff: vi.fn(),
 }))
 
 afterEach(() => {
